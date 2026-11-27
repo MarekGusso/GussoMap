@@ -21,7 +21,7 @@
 -- quests beside the map), Social.lua (guild and friends), Search.lua, Settings.lua.
 
 local ADDON_NAME, ns = ...
-local VERSION = "2.10.2"
+local VERSION = "2.11.0"
 
 local WORLD = 947
 local MEDIA = "Interface\\AddOns\\GussoMap\\Media\\"
@@ -939,7 +939,7 @@ end
 -- icons on the map, for the other files (quests, dungeons, flight masters ...): sets of items at world
 -- points, each set its own layer over the map. Only the items in view get a texture (from the set's
 -- own pool); a set finds its items in view through a grid. An item: { wx, wy, tex | atlas, size,
--- r, g, b, a, coords, desat, under = { the same, drawn under it } }. A set: level (1-30: draw order,
+-- r, g, b, a, coords, desat, blend, under = { the same, drawn under it } }. A set: level (1-30: draw order,
 -- and which answers the mouse first), minZoom / maxZoom, on, tip(set, items, tooltip), click(set,
 -- item, button) (true: handled), hit (px), leave(set)
 ---------------------------------------------------------------------------------------------------
@@ -992,6 +992,7 @@ local function look(t, it)
   t:SetSize(it.w or sz, it.h or sz)
   t:SetVertexColor(it.r or 1, it.g or 1, it.b or 1, it.a or 1)
   if t.SetDesaturated then t:SetDesaturated(it.desat and true or false) end
+  if t.SetBlendMode then t:SetBlendMode(it.blend or "BLEND") end   -- ("ADD": a glow, as Blizzard's)
 end
 
 local function release(set, it)

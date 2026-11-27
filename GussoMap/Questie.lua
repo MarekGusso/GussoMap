@@ -1,6 +1,7 @@
 -- Gusso Map: quests on the map, from Questie: every zone's (what you can pick up, your objectives,
 -- where to hand in), as Questie draws them on Blizzard's map: its list of icons (HereBeDragons') is
--- read here and each drawn on this map too, its tooltip Questie's own. And other addons' icons:
+-- read here and each drawn on this map too, its tooltip Questie's own; and the ways its NPCs walk
+-- (Questie's patrol paths). And other addons' icons:
 -- HandyNotes' plugins (rares, treasures ...), each zone's in view, their tooltips their own;
 -- GatherMate2's nodes (herbs, ore ...), the kinds it shows on Blizzard's map; and the library books,
 -- where Questie's database has them.
@@ -695,23 +696,152 @@ do
 end
 
 ---------------------------------------------------------------------------------------------------
-local nextQ, nextH, nextB = 0, 0, 0
+-- Questie's patrol paths: the way an NPC walks (one with a quest for you, one to hand it in to, one
+-- you're sent after), the lines Questie draws on Blizzard's map and the minimap. The same ones here,
+-- as Questie has them: the ones it shows (its setting, the NPC's icon on the map), in its colours, lit
+-- as it lights them (the NPC's icon pointed at); from the zones' detail in, as its icons
+---------------------------------------------------------------------------------------------------
+ns.DEFAULTS.questiePaths = true
+local PW = { geo = setmetatable({}, { __mode = "k" }), shown = {}, dirty = true }
+ns.QuestiePaths = PW
+
+-- a path's points on this map, in a row (x1, y1, x2, y2 ...), and the box round them; false: not on it
+local function pathGeometry(path)
+  local g = PW.geo[path]
+  if g ~= nil then return g end
+  g = false
+  local m, pts = path.uiMapId, path.points
+  if type(m) == "number" and type(pts) == "table" and #pts >= 2 then
+    local out, l, t, r, b = {}
+    for _, p in ipairs(pts) do
+      local wx, wy
+      if type(p) == "table" and type(p.x) == "number" and type(p.y) == "number" then wx, wy = Geo.toWorld(m, p.x / 100, p.y / 100) end
+      if wx then
+        out[#out + 1], out[#out + 2] = wx, wy
+        l, r = math.min(l or wx, wx), math.max(r or wx, wx)
+        t, b = math.min(t or wy, wy), math.max(b or wy, wy)
+      end
+    end
+    if #out >= 4 then g = { pts = out, l = l, t = t, r = r, b = b } end
+  end
+  PW.geo[path] = g
+  return g
+end
+
+-- the paths Questie shows on its world map, each NPC's route once (its lit copy, else the most visible
+-- one, as Questie draws them), with Questie's colours
+function PW.collect()
+  PW.dirty = false
+  local QW = module("QuestieWaypoints")
+  local db = ns.db()
+  local list = {}
+  if db and db.questie and db.questiePaths and QW and type(QW.paths) == "table" and type(QW.WorldMapAlpha) == "function" then
+    local routes = {}
+    for path in pairs(QW.paths) do
+      if type(path) == "table" then
+        local ok, alpha = pcall(QW.WorldMapAlpha, path)
+        if ok and type(alpha) == "number" and alpha > 0 then
+          local okL, lit = pcall(QW.IsHighlighted, path)
+          local rank = alpha + ((okL and lit == true) and 2 or 0)
+          local key = path.route or path
+          local best = routes[key]
+          if not best or rank > best.rank then routes[key] = { path = path, alpha = alpha, rank = rank } end
+        end
+      end
+    end
+    for _, s in pairs(routes) do
+      local g = pathGeometry(s.path)
+      if g then
+        local okC, c = pcall(QW.Color, s.path)
+        if not (okC and type(c) == "table") then c = { 1, 0.72, 0, 0.5 } end
+        s.g, s.r, s.gr, s.b = g, c[1] or 1, c[2] or 0.72, c[3] or 0
+        s.a = clamp((c[4] or 0.5) * s.alpha, 0, 1)
+        list[#list + 1] = s
+      end
+    end
+  end
+  PW.shown = list
+  PW.drawn = nil
+end
+
+-- drawn: the ones in view (and round it), zoomed in as far as Questie's icons show; again only as
+-- that changes. As wide as Questie's setting, a dark edge round them
+function PW.draw()
+  local Lines = ns.Places and ns.Places.Lines
+  if not Lines then return end
+  PW.lines = PW.lines or Lines.new(8)
+  local inView, keys = {}, {}
+  if View.zoom() >= FROM and UI.frame and UI.frame:IsShown() then
+    local l, t, r, b = View.worldRect(0.5)
+    for i, s in ipairs(PW.shown) do
+      local g = s.g
+      if g.r >= l and g.l <= r and g.b >= t and g.t <= b then
+        inView[#inView + 1] = s
+        keys[#keys + 1] = i
+      end
+    end
+  end
+  local sig = table.concat(keys, ",")
+  if sig == PW.drawn then return end
+  PW.drawn = sig
+  Lines.clear(PW.lines)
+  local width = 3
+  local qs = _G.Questie
+  local profile = type(qs) == "table" and type(qs.db) == "table" and type(qs.db.profile) == "table" and qs.db.profile
+  if profile and type(profile.waypointWidth) == "number" and profile.waypointWidth > 0 then width = profile.waypointWidth end
+  local core = clamp(width * 0.7, 1.2, 8)
+  for _, s in ipairs(inView) do
+    local p = s.g.pts
+    for k = 3, #p, 2 do
+      Lines.add(PW.lines, p[k - 2], p[k - 1], p[k], p[k + 1], core + 2, 0, 0, 0, s.a * 0.6, 0)
+      Lines.add(PW.lines, p[k - 2], p[k - 1], p[k], p[k + 1], core, s.r, s.gr, s.b, math.min(1, s.a * 1.5), 1)
+    end
+  end
+end
+
+-- Questie says when its paths change (an icon shown or hidden, its NPC pointed at, a setting): its map's
+-- own redraw, followed here
+local pathsHooked
+function PW.hook()
+  if pathsHooked then return end
+  local wm = module("WaypointMap")
+  if wm and type(wm.Invalidate) == "function" then
+    hooksecurefunc(wm, "Invalidate", function() PW.dirty = true end)
+    pathsHooked = true
+  end
+end
+
+---------------------------------------------------------------------------------------------------
+local nextQ, nextH, nextB, nextP = 0, 0, 0, 0
 table.insert(ns.hooks.show, function()
   hookHandy()
   G.hook()
+  PW.hook()
   Q.rebuild(true)
   H.rebuild(true)
   G.rebuild(true)
   B.rebuild(true)
+  PW.collect()
+  PW.draw()
 end)
 table.insert(ns.hooks.view, function()
   H.moved = true
   G.moved = true
+  PW.moved = true
 end)
 table.insert(ns.hooks.tick, function(now)
   if now >= nextQ then
     nextQ = now + 1.5
     Q.rebuild()
+  end
+  -- (Questie's word, else a look every few seconds; the view moved: drawn again only where that changes)
+  if (PW.dirty and now >= nextP) or (not pathsHooked and now >= nextP + 2.5) then
+    nextP = now + 0.15
+    PW.collect()
+    PW.draw()
+  elseif PW.moved then
+    PW.moved = false
+    PW.draw()
   end
   if (H.moved or H.dirty) and now >= nextH then
     nextH = now + 0.4
@@ -735,4 +865,8 @@ table.insert(ns.hooks.setting, function(key)
   if key == "handynotes" then H.rebuild(true) end
   if key == "gathermate" then G.rebuild(true) end
   if key == "books" then B.rebuild(true) end
+  if key == "questie" or key == "questiePaths" then
+    PW.collect()
+    PW.draw()
+  end
 end)

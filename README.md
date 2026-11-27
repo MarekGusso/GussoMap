@@ -8,8 +8,8 @@ It never touches Blizzard's map, so it can't cause "Interface action failed" the
 
 - **One seamless map** – the world, the continents, every zone and city. Unexplored areas shown, dimmed or hidden. Terrain from the minimap and cave maps when you zoom far in.
 - **Your quests' areas** – where to kill, loot or use things for each quest, shaded as on Blizzard's map, and on the minimap too. Point at an area for its quest and what's left to do there, click it for the quest's page and the arrow to it; point at a quest in the list or at its icon and its area lights up. On the minimap, point at an area for its quest, click it for the quest's page and the arrow to it.
-- **Quests from every zone** (with Questie) – what to pick up, your objectives, where to turn in, with Questie's own tooltips.
-- **Your quest list beside the map** – quest pages with objectives and rewards; track, navigate (the game's waypoint and arrow), share, link and abandon; Shift+click a quest – in the list, or its area or icon on the map – to track it or stop tracking it (with the chat line open: its link, as in Blizzard's quest log); completed quests grouped by where they're turned in; quest items you can buy at the auction house; search by quest, item, zone or NPC.
+- **Quests from every zone** (with Questie) – what to pick up, your objectives, where to turn in, with Questie's own tooltips. The quest you navigate to sits on Blizzard's gold ring, as on Blizzard's map. NPCs' patrol paths, as Questie draws them on the minimap, in its colours; point at an NPC's icon and its path lights up.
+- **Your quest list beside the map** – quest pages with objectives and rewards; track, navigate (the game's waypoint and arrow), share, link and abandon; Shift+click a quest – in the list, or its area or icon on the map – to track it or stop tracking it (with the chat line open: its link, as in Blizzard's quest log); completed quests grouped by where they're turned in; quest items you can buy at the auction house; the items a quest has you use, with their icons – click one to use it (out of combat); search by quest, item, zone or NPC.
 - **Dungeons and raids** – entrances with their level ranges. Click one for its map with the bosses, their loot and the dungeon's quests. Inside a dungeon the map shows the floor you're on and the bosses killed this run.
 - **Flight masters** – the ones you know in colour. Click one, then another: the route and the flight time.
 - **Boats and zeppelins** – where they go, and their routes. Click one to jump to the other end.
@@ -24,7 +24,7 @@ It never touches Blizzard's map, so it can't cause "Interface action failed" the
 
 Gusso Map works on its own. With these it shows more:
 
-- **Questie** – quests on the map, townsfolk, rare mobs, library books
+- **Questie** – quests on the map, NPC patrol paths, the items your quests have you use, townsfolk, rare mobs, library books
 - **HandyNotes** – its plugins' icons, with their own tooltips
 - **GatherMate2** – herbs, ore and fishing spots, with its own icons
 - **ForeverDungeonJournal** – bosses, loot and quests in dungeons, and the maps of Forever's new dungeons

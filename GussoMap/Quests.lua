@@ -1,9 +1,9 @@
 -- Gusso Map: your quests beside the map (the book in the title bar shows and hides the list).
---   Questy: by zone as your quest log has them, in your level's colours, what's left to do under each;
+--   Quests: by zone as your quest log has them, in your level's colours, what's left to do under each;
 --     a tracked quest lit, the one you're navigating to with an arrow, an item the auction house
---     sells with a coin
---   Hotove: the finished ones by where they're handed in (the zone you're in first)
---   Aukcia: what your quests still need that can be bought (not bound: cloth, pages ...)
+--     sells with a coin; an item a quest has you use, with its icon: a click uses it (out of combat)
+--   Done: the finished ones by where they're handed in (the zone you're in first)
+--   Auction: what your quests still need that can be bought (not bound: cloth, pages ...)
 -- The box over the list finds a quest by its name, what it wants (an item, a mob: its objectives), its
 -- zone or who takes it; an item by its name.
 -- A click on a quest: its text, objectives and rewards, and the map on its icons (Questie's: where
@@ -11,8 +11,9 @@
 -- game's waypoint and arrow at the nearest of its places), shared with the group or abandoned;
 -- right-click gives the same as a menu, Shift+click its link in chat. A dungeon's quests open over its
 -- card the same way; one you haven't got shows where it's taken and handed in, its rewards, and the
--- way to its giver (Questie's and DungeonJournal's data). Blizzard's quest log and map
--- are never opened or changed (only the game's quest functions), so nothing here can make the game
+-- way to its giver (Questie's and DungeonJournal's data). The quest navigated to sits on the map on
+-- Blizzard's gold ring. Blizzard's quest log and map are never opened or changed (only the game's quest
+-- functions; an item used through Blizzard's own button for it), so nothing here can make the game
 -- report "Interface action failed". Which item an objective wants comes from Questie's database.
 
 local _, ns = ...
@@ -186,6 +187,64 @@ function Q.turnIn(id)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- the items a quest has you use: the game's own for it (its "special item"), then from Questie's
+-- database what the quest gives you, what it has you bring, what its objectives want; of those, the
+-- ones in your bags that do something when used (or the one it gives you, when put on: a disguise)
+---------------------------------------------------------------------------------------------------
+Q.useCache = {}
+
+-- Questie's: { { id, wear } } (wear: put on counts as a use; not for one you bring, a sword to hand in)
+local function questieUseItems(id)
+  local c = Q.useCache[id]
+  if c then return c end
+  c = {}
+  local src = num(questGet(id, "sourceItemId"))
+  if src and src > 0 then c[#c + 1] = { src, true } end
+  local req = questGet(id, "requiredSourceItems")
+  if type(req) == "table" then
+    for _, it in pairs(req) do
+      if num(it) then c[#c + 1] = { it, false } end
+    end
+  end
+  for _, it in ipairs(questieItems(id)) do c[#c + 1] = { it, false } end
+  if text(questGet(id, "name")) then Q.useCache[id] = c end   -- (kept once Questie's database answers)
+  return c
+end
+
+local function itemCount(id)
+  return num(call(C_Item and C_Item.GetItemCount or GetItemCount, id)) or 0
+end
+
+-- what it does when used (its spell): nothing, it does nothing
+local function usable(id, wear)
+  if text(call(C_Item and C_Item.GetItemSpell or GetItemSpell, id)) then return true end
+  return wear and plain(call(C_Item and C_Item.IsEquippableItem or IsEquippableItem, id)) and true or false
+end
+
+-- { { id, name, icon, count, quest } }
+function Q.useItems(q)
+  local out, seen = {}, {}
+  local function add(id, check, wear)
+    if seen[id] or itemCount(id) <= 0 or (check and not usable(id, wear)) then return end
+    seen[id] = true
+    local name = itemInfo(id)
+    local icon = call(C_Item and C_Item.GetItemIconByID or GetItemIcon, id)
+    out[#out + 1] = { id = id, name = name or ("item " .. id), icon = plain(icon) or "Interface\\Icons\\INV_Misc_QuestionMark",
+      count = itemCount(id), quest = q }
+  end
+  if GetQuestLogSpecialItemInfo then
+    local idx = num(call(C_QuestLog.GetLogIndexForQuestID, q.id)) or q.index
+    local link, _, _, whenDone = call(GetQuestLogSpecialItemInfo, idx)
+    link = text(link)
+    local id = link and tonumber(link:match("item:(%d+)"))
+    if id and (not q.complete or plain(whenDone)) then add(id, false) end
+  end
+  if q.complete or q.failed then return out end
+  for _, c in ipairs(questieUseItems(q.id)) do add(c[1], true, c[2]) end
+  return out
+end
+
+---------------------------------------------------------------------------------------------------
 -- your quest log: { header, quests = { { id, title, level, complete, failed, watched, objectives,
 -- ah } } }; and the finished ones, and what the auction house sells for the rest
 ---------------------------------------------------------------------------------------------------
@@ -243,6 +302,7 @@ function Q.read()
           q.ah = markAH(q)
           for _, it in ipairs(q.ah) do ah[#ah + 1] = it end
         end
+        q.use = Q.useItems(q)
         cur.quests[#cur.quests + 1] = q
       end
     end
@@ -262,7 +322,8 @@ end
 ---------------------------------------------------------------------------------------------------
 -- on the map: a quest's icons (Questie's), ringed, framed, navigated to
 ---------------------------------------------------------------------------------------------------
--- { wx, wy, kind ("available", "complete", objectives' ...), m, x, y }
+-- { wx, wy, kind ("available", "complete", objectives' ...), m, x, y, size (as drawn here, Questie.lua),
+-- hidden (Questie's own: not drawn) }
 function Q.icons(id)
   local QM = questieModule("QuestieMap")
   local names = QM and type(QM.questIdFrames) == "table" and QM.questIdFrames[id]
@@ -272,7 +333,11 @@ function Q.icons(id)
     if type(icon) == "table" and not icon.miniMapIcon and type(icon.UiMapID) == "number" and type(icon.x) == "number" and type(icon.y) == "number" then
       local x, y = icon.x / 100, icon.y / 100
       local wx, wy = Geo.toWorld(icon.UiMapID, x, y)
-      if wx then out[#out + 1] = { wx = wx, wy = wy, kind = type(icon.data) == "table" and icon.data.Type or nil, m = icon.UiMapID, x = x, y = y } end
+      if wx then
+        local w = icon.GetWidth and icon:GetWidth()
+        out[#out + 1] = { wx = wx, wy = wy, kind = type(icon.data) == "table" and icon.data.Type or nil, m = icon.UiMapID, x = x, y = y,
+          size = clamp((type(w) == "number" and w > 0) and w * 1.45 or 18, 14, 28), hidden = (icon.hidden or icon._needsUnload) and true or nil }
+      end
     end
   end
   return out
@@ -335,6 +400,51 @@ function Q.go(q, zone)
   end
 end
 
+-- the quest navigated to (from its page here, or by the game: Blizzard's map, its tracker): its icons
+-- on Blizzard's own gold ring and glow, the way Blizzard's map shows the quest it navigates to, for
+-- as long as it's followed (under Questie's icons, from the zoom they show at)
+local NAV_RING, NAV_GLOW = "UI-QuestPoi-QuestNumber-SuperTracked", "UI-QuestPoi-OuterGlow"
+Q.navRing = Marks.new("questNav", { level = 19, minZoom = ns.DETAIL_FADE[1], hit = 0 })
+
+-- the quest navigated to: the one the game's arrow points at (a quest it navigates to: from Blizzard's
+-- map, its tracker, or here where Questie has no place for it), else ours (the arrow on our waypoint)
+function Q.navID()
+  local st = num(call(C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID))
+  if st and st > 0 then return st end
+  local nav = Q.nav
+  if nav and type(nav.id) == "number" then return nav.id end
+end
+
+local navKey
+function Q.ringNav(force)
+  local id = Q.navID()
+  local db = ns.db()
+  local items, parts = {}, {}
+  if id and db and db.questie and num(call(C_QuestLog.GetLogIndexForQuestID, id)) then
+    local q = { id = id, complete = plain(call(C_QuestLog.IsComplete, id)) == true }
+    local ring, glow = Marks.hasAtlas(NAV_RING), Marks.hasAtlas(NAV_GLOW)
+    for _, p in ipairs(wanted(q)) do
+      if not p.hidden then
+        local s = p.size * 1.5 + 2
+        local it = { wx = p.wx, wy = p.wy, size = s }
+        if ring then it.atlas = NAV_RING else it.tex, it.r, it.g, it.b = MEDIA .. "Ring", 1, 0.85, 0.25 end
+        if glow then
+          it.under = { atlas = NAV_GLOW, size = s * 1.56, blend = "ADD" }
+        else
+          it.under = { tex = MEDIA .. "Glow", size = s * 1.5, r = 1, g = 0.75, b = 0.2, a = 0.55 }
+        end
+        items[#items + 1] = it
+        parts[#parts + 1] = ("%.1f:%.1f:%.0f"):format(p.wx, p.wy, s)
+      end
+    end
+  end
+  local key = table.concat(parts, " ")
+  if force or key ~= navKey then
+    navKey = key
+    Marks.setItems(Q.navRing, items)
+  end
+end
+
 ---------------------------------------------------------------------------------------------------
 -- what can be done with a quest
 ---------------------------------------------------------------------------------------------------
@@ -393,7 +503,7 @@ function Q.navigate(q, quiet)
     if not quiet then say("can't navigate to this quest") end
     return
   end
-  Q.dirty = true
+  Q.dirty, Q.ringDirty = true, true
 end
 
 local function ourWaypoint(nav)
@@ -411,7 +521,7 @@ function Q.stopNav()
     Pins.clearWaypoint()
   end
   sound("UI_MAP_WAYPOINT_SUPER_TRACK_OFF")
-  Q.dirty = true
+  Q.dirty, Q.ringDirty = true, true
 end
 
 -- (on each reading: done now, the arrow on to where it's handed in; gone from the log, the arrow
@@ -535,7 +645,19 @@ local function rowEnter(self)
   if self.reward then return rewardEnter(self) end
   local q = self.quest or (self.item and self.item.quest)
   if q then Q.light(q) end
-  if self.item then
+  if self.useItem then
+    local it = self.useItem
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    if not pcall(GameTooltip.SetItemByID, GameTooltip, it.id) then GameTooltip:AddLine(it.name, 1, 1, 1) end
+    GameTooltip:AddLine("For: " .. it.quest.title, 1, 0.82, 0, true)
+    if not self.use then
+      GameTooltip:AddLine("Use it from your bags", 0.6, 0.6, 0.6)
+    else
+      if InCombatLockdown() then GameTooltip:AddLine("In combat: use it from your bags", 1, 0.3, 0.25, true) end
+      GameTooltip:AddLine("Click: use it   Shift+click: link   Right-click: the quest's options", 0.6, 0.6, 0.6, true)
+    end
+    GameTooltip:Show()
+  elseif self.item then
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     if not pcall(GameTooltip.SetItemByID, GameTooltip, self.item.id) then GameTooltip:AddLine(self.item.name, 1, 1, 1) end
     GameTooltip:AddLine("For: " .. self.item.quest.title, 1, 0.82, 0, true)
@@ -585,6 +707,60 @@ local function rowClick(self, button)
   end
 end
 
+-- an item a quest has you use: a click on its row uses it. The button is Blizzard's own for this
+-- (InsecureActionButtonTemplate: the game uses the item, out of combat only), so nothing on the map
+-- is ever protected: it opens and closes in combat as before, and no click can make the game report
+-- "Interface action failed". In combat a click says so; Shift+click links the item, right-click
+-- gives the quest's options
+local USE = { 0.55, 1, 0.45 }               -- (what you can use: green, with its icon)
+local function useClick(rw, button)
+  local it = rw.useItem
+  if not it then return end
+  if button == "RightButton" then
+    Q.menu(it.quest)
+  elseif IsShiftKeyDown() then
+    local _, _, _, link = itemInfo(it.id)
+    linkInChat(link)
+  elseif InCombatLockdown() then
+    if UIErrorsFrame then UIErrorsFrame:AddMessage("Can't use it from the map in combat: use it from your bags", 1, 0.1, 0.1, 1) end
+  else
+    Q.dirty = true   -- (how many are left)
+  end
+end
+
+local function useRow(rw, it)
+  rw.useItem = it
+  local b = rw.use
+  if b == false then return rw end   -- (a client without that button: the row opens the quest)
+  if not b then
+    local ok, nb = pcall(CreateFrame, "Button", nil, rw, "InsecureActionButtonTemplate")
+    if not ok or type(nb) ~= "table" then
+      rw.use = false
+      return rw
+    end
+    b = nb
+    b:SetAllPoints(rw)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b:SetAttribute("useOnKeyDown", false)   -- (on the click's up: its down never comes here)
+    b:SetAttribute("type1", "item")         -- (a plain left click; with Shift, or the right button: ours)
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints(b)
+    hl:SetColorTexture(1, 0.82, 0.3, 0.12)
+    b:SetScript("OnEnter", function() rowEnter(rw) end)
+    b:SetScript("OnLeave", function() rowLeave(rw) end)
+    b:HookScript("OnClick", function(_, button) useClick(rw, button) end)
+    rw.use = b
+  end
+  b:SetFrameLevel(rw:GetFrameLevel() + 2)
+  b:SetAttribute("item", "item:" .. it.id)
+  b:Show()
+  return rw
+end
+
+local function useText(it)
+  return it.name .. ((it.count and it.count > 1) and (" x" .. it.count) or "")
+end
+
 local function newRow(parent, pool, i)
   local r = CreateFrame("Button", nil, parent)
   r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -613,7 +789,8 @@ local function stacker(pool, content, width)
     local rw = pool[n] or newRow(content, pool, n)
     y = y + (gap or 0)
     indent = indent or 0
-    rw.quest, rw.zone, rw.tip, rw.item, rw.turn, rw.reward = nil, nil, nil, nil, nil, nil
+    rw.quest, rw.zone, rw.tip, rw.item, rw.turn, rw.reward, rw.useItem = nil, nil, nil, nil, nil, nil, nil
+    if rw.use then rw.use:Hide() end
     rw.bg:Hide()
     rw:EnableMouse(true)
     rw.text:SetFontObject(font)
@@ -708,6 +885,9 @@ local function fillAll(add)
               end
             end
           end
+        end
+        for _, it in ipairs(q.use or {}) do
+          useRow(add(useText(it), "GameFontHighlightSmall", USE[1], USE[2], USE[3], 14, 1, it.icon), it).quest = q
         end
       end
     end
@@ -854,6 +1034,12 @@ function Q.fillDetail()
       else
         add("- " .. o.text, "GameFontHighlightSmall", 1, 1, 1, 4, 1)
       end
+    end
+  end
+  if q.use and #q.use > 0 then
+    add("Items to use", "GameFontNormal", 1, 0.82, 0, 0, 10)
+    for _, it in ipairs(q.use) do
+      useRow(add(useText(it), "GameFontHighlightSmall", USE[1], USE[2], USE[3], 4, 2, it.icon), it).quest = q
     end
   end
   if desc then
@@ -1339,15 +1525,28 @@ end
 
 table.insert(ns.hooks.build, Q.build)
 
-local nextFill = 0
+local nextFill, nextRing, nextFollow = 0, 0, 0
 table.insert(ns.hooks.tick, function(now)
-  if Q.dirty and UI.panel and UI.panel:IsShown() and now >= nextFill then
+  local open = UI.panel and UI.panel:IsShown()
+  if Q.dirty and open and now >= nextFill then
     nextFill = now + 0.5
     Q.fill()
+  end
+  -- (the list put away: the navigation still followed, for its ring)
+  if Q.nav and not open and now >= nextFollow then
+    nextFollow = now + 1.5
+    Q.read()
+    followNav()
+  end
+  if Q.ringDirty or now >= nextRing then
+    nextRing = now + 0.5
+    Q.ringDirty = false
+    Q.ringNav()
   end
 end)
 table.insert(ns.hooks.show, function()
   if UI.panel and UI.panel:IsShown() then Q.dirty = true end
+  Q.ringNav(true)
 end)
 table.insert(ns.hooks.hide, function()
   Marks.setItems(Q.ring, {})
@@ -1358,15 +1557,19 @@ table.insert(ns.hooks.hide, function()
 end)
 table.insert(ns.hooks.setting, function(key, value)
   if key == "questList" and UI.panel then UI.panel:SetShown(value and true or false) end
+  if key == "questie" then Q.ringDirty = true end
 end)
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "UNIT_QUEST_LOG_CHANGED",
-  "QUEST_WATCH_LIST_CHANGED", "SUPER_TRACKING_CHANGED", "USER_WAYPOINT_UPDATED", "GET_ITEM_INFO_RECEIVED" }) do
+  "QUEST_WATCH_LIST_CHANGED", "SUPER_TRACKING_CHANGED", "USER_WAYPOINT_UPDATED", "GET_ITEM_INFO_RECEIVED",
+  "BAG_UPDATE_DELAYED" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event)
-  -- (items come in bursts as the game loads them: only while the list is open)
-  if event == "GET_ITEM_INFO_RECEIVED" and not (UI.panel and UI.panel:IsShown()) then return end
+  -- (items come in bursts as the game loads them, and your bags change often: only while the list is open)
+  local open = UI.panel and UI.panel:IsShown()
+  if (event == "GET_ITEM_INFO_RECEIVED" or event == "BAG_UPDATE_DELAYED") and not open then return end
+  if event == "SUPER_TRACKING_CHANGED" or event == "USER_WAYPOINT_UPDATED" or event == "QUEST_LOG_UPDATE" then Q.ringDirty = true end
   Q.dirty = true
 end)

@@ -413,13 +413,40 @@ UIParent.w, UIParent.h = 1920, 1080
 function UIParent:GetWidth() return 1920 end
 function UIParent:GetHeight() return 1080 end
 
-local TEMPLATES = { UIPanelCloseButtonNoScripts = true }
+-- attributes
+function Region:SetAttribute(k, v) self.attrs = self.attrs or {}; self.attrs[k] = v end
+function Region:GetAttribute(k) return self.attrs and self.attrs[k] end
+-- Blizzard's InsecureActionButtonTemplate (SecureTemplates.xml): out of combat only, the click's
+-- action by its modifiers and button as SecureButton_GetModifiedAttribute finds it (prefix..name..suffix,
+-- "*"..name..suffix, prefix..name.."*", "*"..name.."*", name); on the key's down unless useOnKeyDown
+-- says no (the game's ActionButtonUseKeyDown is on)
+M.used = {}
+local function insecureAction(f)
+  f.scripts.OnClick = function(self, button, down)
+    if M.combat then return end
+    local onDown = self:GetAttribute("useOnKeyDown")
+    if onDown == nil then onDown = true end
+    if (down and true or false) ~= onDown then return end
+    local prefix = (M.alt and "alt-" or "") .. (M.ctrl and "ctrl-" or "") .. (M.shift and "shift-" or "")
+    local suffix = (button == "RightButton" and "2") or (button == "MiddleButton" and "3") or "1"
+    local function attr(name)
+      local v = self:GetAttribute(prefix .. name .. suffix) or self:GetAttribute("*" .. name .. suffix)
+        or self:GetAttribute(prefix .. name .. "*") or self:GetAttribute("*" .. name .. "*") or self:GetAttribute(name)
+      if v == "" then v = nil end
+      return v
+    end
+    local t = attr("type")
+    if t == "item" then M.used[#M.used + 1] = attr("item") end
+  end
+end
+local TEMPLATES = { UIPanelCloseButtonNoScripts = true, InsecureActionButtonTemplate = insecureAction }
 WOW_PROJECT_ID = nil
 function CreateFrame(kind, name, parent, template)
   if template and not TEMPLATES[template] then error("unknown template " .. template) end
   local f = newRegion(kind, parent)
   f.name = name
   if name then _G[name] = f end
+  if type(TEMPLATES[template]) == "function" then TEMPLATES[template](f) end
   M.frames[#M.frames + 1] = f
   return f
 end

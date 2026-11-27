@@ -46,7 +46,7 @@ local NPC = {
   [102] = { name = "Some Alliance Innkeeper", npcFlags = 128, friendlyToFaction = "A", spawns = { [14] = { { 40, 40 } } }, rank = 0 },
 }
 local QUESTS = {
-  [1] = { name = "Quest One", zoneOrSort = 14, questLevel = 5 },
+  [1] = { name = "Quest One", zoneOrSort = 14, questLevel = 5, sourceItemId = 6001, requiredSourceItems = { 6000, 6002 } },
   [2] = { name = "Quest Two", zoneOrSort = 14, questLevel = 6 },
   [10] = { name = "Into the Chasm", zoneOrSort = 2437, questLevel = 15 },
   [11] = { name = "Alliance Only", zoneOrSort = 2437, questLevel = 15, requiredRaces = 1 + 4 + 8 + 64 },
@@ -140,6 +140,10 @@ end
 -- your bags and bank: the books in them
 M.bags, M.bank = {}, {}
 C_Item = { GetItemCount = function(id, bank) return (M.bags[id] or 0) + (bank and M.bank[id] or 0) end }
+-- (what items do when used: the wand casts, the disguise is put on; the sword too, but it's only brought)
+C_Item.GetItemSpell = function(id) if id == 6000 then return "Tame Beast", 1515 end end
+C_Item.IsEquippableItem = function(id) return id == 6001 or id == 6002 end
+C_Item.GetItemIconByID = function(id) return "icon" .. id end
 
 -- the quest log: Durotar, two quests (the second done)
 M.log = { { title = "Durotar", isHeader = true }, { title = "Quest One", level = 5, questID = 1 }, { title = "Quest Two", level = 6, questID = 2 } }
@@ -272,7 +276,8 @@ M.errorsShown = {}
 UIErrorsFrame = { AddMessage = function(_, text) M.errorsShown[#M.errorsShown + 1] = text end }
 function GetQuestUiMapID() return nil end
 -- items: Silk Cloth (not bound), a bound quest item, an item an abandon takes
-local ITEMS = { [4306] = { "Silk Cloth", 1, 0 }, [4307] = { "Bound Thing", 1, 4 }, [5000] = { "Quest Satchel", 1, 4 } }
+local ITEMS = { [4306] = { "Silk Cloth", 1, 0 }, [4307] = { "Bound Thing", 1, 4 }, [5000] = { "Quest Satchel", 1, 4 },
+  [6000] = { "Wand of Taming", 1, 4 }, [6001] = { "Disguise", 1, 4 }, [6002] = { "Old Sword", 1, 1 } }
 function GetItemInfo(id)
   local it = ITEMS[id]
   if not it then return end
@@ -879,6 +884,250 @@ view.scripts.OnMouseUp(view, "LeftButton")
 check(QL.detail == 1 and QL.dpage.shown, "a click on its icon on the map: its page")
 QL.closeDetail()
 M.tick(0.6, 2)
+
+---------------------------------------------------------------------------------------------------
+-- the quest navigated to: its icons on Blizzard's gold ring and glow (under Questie's), while it's
+-- navigated to; the game's own navigation too (Blizzard's map, its tracker)
+---------------------------------------------------------------------------------------------------
+do
+local ring = setAt("questNav")
+for _, it in ipairs(setAt("questie").items) do
+  if it.icon == qIcon1 then q1 = it end
+  if it.icon == qIcon2 then q2 = it end
+end
+M.tick(0.6, 2)
+check(ring and #ring.items == 0, "nothing navigated to: no gold ring")
+QL.navigate(QL.byId(1))
+M.tick(0.6, 2)
+local it = ring.items[1]
+check(#ring.items == 1 and it.atlas == "UI-QuestPoi-QuestNumber-SuperTracked" and it.under and it.under.atlas == "UI-QuestPoi-OuterGlow"
+  and it.under.blend == "ADD", "navigating to a quest: its icon on Blizzard's gold ring, with its glow (added, as Blizzard's)")
+check(it and near(it.wx, q1.wx) and near(it.wy, q1.wy) and it.size > q1.size and it.under.size > it.size, "round its icon, wider than it")
+check(ring.level < setAt("questie").level and ring.hit == 0, "under Questie's icon, not in the mouse's way")
+ns.View.glide(q1.wx, q1.wy, ns.View.fitWorld() * 4)
+M.tick(0.02, 40)
+check(#ring.active == 1 and ring.items[1].gmT and ring.items[1].gmT[1].atlas == "UI-QuestPoi-QuestNumber-SuperTracked"
+  and ring.items[1].gmT[2].blend == "ADD", "drawn (Blizzard's atlas, the glow added)")
+M.tick(0.6, 6)
+check(#ring.items == 1, "still there a while later")
+qIcon1.hidden = true
+M.tick(0.6, 2)
+check(#ring.items == 0, "its icon hidden by Questie: no ring either")
+qIcon1.hidden = nil
+M.tick(0.6, 2)
+check(#ring.items == 1, "shown again: ringed again")
+-- (the game's arrow on another quest since, from its tracker: that one's ring)
+M.stQuest = 2
+M.tick(0.6, 2)
+check(#ring.items == 1 and near(ring.items[1].wx, q2.wx), "the game's arrow on another quest since: that one ringed")
+M.stQuest = nil
+M.tick(0.6, 2)
+check(#ring.items == 1 and near(ring.items[1].wx, q1.wx), "and back on ours")
+QL.stopNav()
+M.tick(0.1, 2)
+check(#ring.items == 0, "navigation off: the ring gone")
+M.stQuest = 2
+M.fire("SUPER_TRACKING_CHANGED")
+M.tick(0.1, 2)
+check(#ring.items == 1 and near(ring.items[1].wx, q2.wx), "the game navigating to a quest (done: where it's handed in): ringed too")
+GussoMapAPI.Set("questie", false)
+M.tick(0.1, 2)
+check(#ring.items == 0, "Questie's icons off: no ring")
+GussoMapAPI.Set("questie", true)
+M.stQuest = nil
+M.fire("SUPER_TRACKING_CHANGED")
+M.tick(0.1, 2)
+check(#ring.items == 0, "the game's navigation off: gone")
+end
+
+---------------------------------------------------------------------------------------------------
+-- the items a quest has you use: in the list under it, and on its page; a click uses it (the game's
+-- own button for it, out of combat only), Shift+click links it, right-click the quest's options
+---------------------------------------------------------------------------------------------------
+do
+local function useRows(pool)
+  local out = {}
+  for _, r in ipairs(pool) do
+    if r.shown and r.useItem then out[r.useItem.id] = r end
+  end
+  return out
+end
+QL.dirty = true
+M.tick(0.6, 2)
+check(next(useRows(QL.rows)) == nil, "none in your bags: nothing to use")
+M.bags[6000], M.bags[6001], M.bags[6002] = 1, 2, 1
+M.fire("BAG_UPDATE_DELAYED")
+M.tick(0.6, 2)
+local ur = useRows(QL.rows)
+local wand, disguise = ur[6000], ur[6001]
+check(wand and wand.text.text == "Wand of Taming" and wand.icon.shown and wand.icon.file == "icon6000" and wand.quest and wand.quest.id == 1,
+  "in your bags: under its quest, its icon and name")
+check(disguise and disguise.text.text == "Disguise x2", "the one the quest gives you, to put on: too, how many")
+check(not ur[4306] and not ur[4307], "the objectives' items, which do nothing when used: not")
+check(not ur[6002], "one to bring along that could be put on (a sword to hand in): not")
+local ub = wand.use
+check(ub and ub.shown and ub.attrs.type1 == "item" and ub.attrs.item == "item:6000" and ub.attrs.useOnKeyDown == false,
+  "Blizzard's own button over the row, for its item")
+check(ub.parent == wand and ub.level > wand.level, "over its row")
+ub.scripts.OnClick(ub, "LeftButton", false)
+check(M.used[#M.used] == "item:6000", "a click: the item used")
+local n = #M.used
+ub.scripts.OnClick(ub, "LeftButton", true)
+check(#M.used == n, "once a click (not on its down too)")
+M.combat = true
+ub.scripts.OnClick(ub, "LeftButton", false)
+check(#M.used == n and M.errorsShown[#M.errorsShown]:find("combat", 1, true), "in combat: not used, and said why")
+ub.scripts.OnEnter(ub)
+check(GameTooltip.owner == wand and GameTooltip.lines[1] == "item:6000" and GameTooltip.lines[2]:find("Quest One", 1, true)
+  and table.concat(GameTooltip.lines, " "):find("In combat", 1, true), "its tooltip: the item's, its quest, in combat what to do")
+ub.scripts.OnLeave(ub)
+M.combat = false
+check(not GameTooltip.shown, "the tooltip goes")
+M.shift, M.chatOpen = true, true
+ub.scripts.OnClick(ub, "LeftButton", false)
+check(#M.used == n and M.linked[#M.linked]:find("item:6000", 1, true), "Shift+click: its link, not used")
+M.shift, M.chatOpen = false, false
+local menuFor
+local realMenu = QL.menu
+QL.menu = function(q) menuFor = q end
+ub.scripts.OnClick(ub, "RightButton", false)
+QL.menu = realMenu
+check(#M.used == n and menuFor and menuFor.id == 1, "right-click: the quest's options, not used")
+-- (the list scrolled, or drawn anew: each row's own)
+QL.fillList()
+ur = useRows(QL.rows)
+check(ur[6000] and ur[6000].use.attrs.item == "item:6000" and ur[6001].use.attrs.item == "item:6001", "drawn anew: still each its own")
+local plain = 0
+for _, r in ipairs(QL.rows) do
+  if r.shown and not r.useItem and r.use and r.use.shown then plain = plain + 1 end
+end
+check(plain == 0, "no other row with a use button left on it")
+-- its page
+QL.open(QL.byId(1))
+M.tick(0.6, 2)
+local _, dt = shownRows(QL.drows)
+local du = useRows(QL.drows)
+check(dt:find("Items to use", 1, true) and du[6000] and du[6000].use.shown and du[6000].use.attrs.item == "item:6000", "on its page too")
+du[6000].use.scripts.OnClick(du[6000].use, "LeftButton", false)
+check(M.used[#M.used] == "item:6000", "and used from there")
+-- all used up: gone
+M.bags[6000], M.bags[6001], M.bags[6002] = 0, 0, 0
+M.fire("BAG_UPDATE_DELAYED")
+M.tick(0.6, 2)
+check(next(useRows(QL.drows)) == nil and not du[6000].use:IsVisible(), "used up: gone from the page")
+QL.closeDetail()
+M.tick(0.6, 2)
+check(next(useRows(QL.rows)) == nil and not wand.use:IsVisible(), "and from the list")
+-- (a client without Blizzard's button: the row as before, a click opens the quest)
+end
+
+---------------------------------------------------------------------------------------------------
+-- Questie's patrol paths: the ones Questie shows, each NPC's route once, in its colours; lit while
+-- its NPC is pointed at; zoomed in only; a setting
+---------------------------------------------------------------------------------------------------
+do
+local function wpath(route, pts, alpha, hostile)
+  local pp = {}
+  for i = 1, #pts, 2 do pp[#pp + 1] = { x = pts[i], y = pts[i + 1] } end
+  return { uiMapId = 1411, points = pp, route = route, hostile = hostile, alphaW = alpha }
+end
+local pA1 = wpath("m_100:14:1", { 50, 40, 52, 41, 54, 43 }, 1)
+local pA2 = wpath("m_100:14:1", { 50, 40, 52, 41, 54, 43 }, 0.5)       -- (the same NPC, for another quest)
+local pB = wpath("m_101:14:1", { 45, 35, 46, 36 }, 1, true)              -- (one you fight)
+local pHidden = wpath("m_102:14:1", { 60, 60, 61, 61 }, nil)             -- (its icon hidden)
+local pAway = { uiMapId = 99999, points = { { x = 1, y = 1 }, { x = 2, y = 2 } }, route = "m_103:1:1", alphaW = 1 }
+local invalidated = 0
+modules.WaypointMap = { Invalidate = function() invalidated = invalidated + 1 end }
+modules.QuestieWaypoints = {
+  paths = { [pA1] = true, [pA2] = true, [pB] = true, [pHidden] = true, [pAway] = true },
+  WorldMapAlpha = function(p) return p.alphaW end,
+  IsHighlighted = function(p) return p.lit or false end,
+  Color = function(p)
+    if p.lit then return { 0.93, 0.46, 0.13, 0.8 } end
+    return p.hostile and { 1, 0.2, 0, 0.7 } or { 1, 0.72, 0, 0.5 }
+  end,
+}
+Questie = { db = { profile = { waypointWidth = 3 } } }
+GussoMap_Toggle()
+GussoMap_Toggle()   -- (Questie there as the map opens)
+ns.View.glide(q1.wx, q1.wy, ns.View.fitWorld() * 4)
+M.tick(0.2, 30)
+local PW = ns.QuestiePaths
+local function drawn()
+  local out = {}
+  for i = 1, PW.lines and PW.lines.n or 0 do out[#out + 1] = PW.lines.lines[i] end
+  return out
+end
+local L = drawn()
+check(#L == 6, "the two routes shown, each once: 3 segments, each edged (" .. #L .. " lines)")
+local cores, gold, red = 0, 0, 0
+for _, l in ipairs(L) do
+  if l.color[1] == 0 and l.color[2] == 0 then
+    check(l.gmPx > 3, "an edge, wider")
+  else
+    cores = cores + 1
+    if near(l.color[2], 0.72) then gold = gold + 1 end
+    if near(l.color[2], 0.2) then red = red + 1 end
+    check(l.color[4] <= 1 and l.color[4] > 0.5, "in Questie's colour, clearly seen (" .. l.color[4] .. ")")
+  end
+end
+check(cores == 3 and gold == 2 and red == 1, "Questie's colours: gold, red for one you fight")
+local a = L[1]
+local ax, ay = ns.Geo.toWorld(1411, 0.50, 0.40)
+local found = false
+for _, l in ipairs(L) do if l.from and near(l.from[1], ax) and near(-l.from[2], ay) then found = true end end
+check(found, "where Questie has it")
+-- its NPC pointed at: lit as Questie lights it (its lit copy drawn)
+pA2.lit = true
+modules.WaypointMap.Invalidate()
+M.tick(0.2, 2)
+check(invalidated > 0, "Questie's own redraw still done")
+local lit = 0
+for _, l in ipairs(drawn()) do if l.color[1] == 0.93 then lit = lit + 1 end end
+check(lit == 2, "its NPC pointed at: its path lit, as Questie lights it (" .. lit .. ")")
+pA2.lit = nil
+modules.WaypointMap.Invalidate()
+M.tick(0.2, 2)
+lit = 0
+for _, l in ipairs(drawn()) do if l.color[1] == 0.93 then lit = lit + 1 end end
+check(lit == 0 and #drawn() == 6, "and back")
+-- an icon hidden since: its path too
+pB.alphaW = nil
+modules.WaypointMap.Invalidate()
+M.tick(0.2, 2)
+check(#drawn() == 4, "an NPC's icon hidden by Questie: its path too")
+pB.alphaW = 1
+modules.WaypointMap.Invalidate()
+M.tick(0.2, 2)
+check(#drawn() == 6, "shown again")
+-- zoomed out: none (as Questie's icons)
+ns.View.glide(q1.wx, q1.wy, ns.View.fitWorld() * 1.2)
+M.tick(0.05, 40)
+check(#drawn() == 0, "zoomed out: none")
+ns.View.glide(q1.wx, q1.wy, ns.View.fitWorld() * 4)
+M.tick(0.05, 40)
+check(#drawn() == 6, "zoomed in again: there")
+-- far away: not drawn
+ns.View.glide(q1.wx + 300, q1.wy, ns.View.fitWorld() * 4)
+M.tick(0.05, 40)
+check(#drawn() == 0, "elsewhere: not drawn")
+ns.View.glide(q1.wx, q1.wy, ns.View.fitWorld() * 4)
+M.tick(0.05, 40)
+GussoMapAPI.Set("questiePaths", false)
+M.tick(0.2, 2)
+check(#drawn() == 0, "the setting off: none")
+GussoMapAPI.Set("questiePaths", true)
+M.tick(0.2, 2)
+check(#drawn() == 6, "on: there")
+-- Questie's width setting
+Questie.db.profile.waypointWidth = 6
+PW.drawn = nil
+PW.draw()
+local wide = false
+for _, l in ipairs(drawn()) do if l.color[1] ~= 0 and l.gmPx >= 4 then wide = true end end
+check(wide, "as wide as Questie's setting")
+check(#M.errors == 0, "no errors (" .. #M.errors .. ")")
+end
 
 ---------------------------------------------------------------------------------------------------
 -- search
