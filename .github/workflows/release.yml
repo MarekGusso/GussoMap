@@ -1,15 +1,20 @@
 name: Release
 
-# A tag v<version> (the version in GussoMap.toc and GussoMap.lua): tested, packaged, uploaded to
-# CurseForge (WoW Forever) with that version's section of CHANGELOG.md, and put on GitHub as a
-# release (or its zip added to the release made with the tag on GitHub). Done: a tag cf/<version>
+# A push to the branch release (or a tag v<version> made on GitHub): the version in GussoMap.toc and
+# GussoMap.lua, unless it's out already, tested, packaged, uploaded to CurseForge (WoW Forever) with
+# its section of CHANGELOG.md, and put on GitHub as the release v<version>. Done: a tag cf/<version>
 # marks it. Failed: the log on the branch ci-log.
 on:
   push:
+    branches: [release]
     tags: ["v*"]
 
 permissions:
   contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -25,12 +30,21 @@ jobs:
         id: v
         run: |
           {
-            VERSION="${GITHUB_REF_NAME#v}"
             TOC=$(sed -n 's/^## Version:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r')
             CODE=$(sed -n 's/^local VERSION = "\(.*\)"$/\1/p' GussoMap/GussoMap.lua)
-            if [ "$VERSION" != "$TOC" ] || [ "$VERSION" != "$CODE" ]; then
-              echo "::error::Tag $VERSION, GussoMap.toc $TOC, GussoMap.lua $CODE: they must be the same"
+            if [ -z "$TOC" ] || [ "$TOC" != "$CODE" ]; then
+              echo "::error::GussoMap.toc $TOC, GussoMap.lua $CODE: they must be the same"
               exit 1
+            fi
+            VERSION="$TOC"
+            if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+              echo "::error::Tag $GITHUB_REF_NAME, but the version is $VERSION"
+              exit 1
+            fi
+            if [ -n "$(git ls-remote --tags origin "refs/tags/cf/$VERSION")" ]; then
+              echo "Gusso Map $VERSION is out already: nothing to do"
+              echo "done=yes" >> "$GITHUB_OUTPUT"
+              exit 0
             fi
             INTERFACE=$(sed -n 's/^## Interface:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r ' | cut -d, -f1)
             PROJECT=$(sed -n 's/^## X-Curse-Project-ID:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r ')
@@ -38,6 +52,7 @@ jobs:
             GAME="$((INTERFACE / 10000)).$(( (INTERFACE / 100) % 100 )).$((INTERFACE % 100))"
             echo "Gusso Map $VERSION ($TYPE) for $GAME, CurseForge project $PROJECT"
             {
+              echo "done=no"
               echo "version=$VERSION"
               echo "game=$GAME"
               echo "project=$PROJECT"
@@ -46,6 +61,7 @@ jobs:
           } 2>&1 | tee -a release.log
 
       - name: Tests
+        if: steps.v.outputs.done == 'no'
         run: |
           {
             sudo apt-get update -qq
@@ -55,6 +71,7 @@ jobs:
           } 2>&1 | tee -a release.log
 
       - name: Package
+        if: steps.v.outputs.done == 'no'
         run: |
           {
             zip -qr -X "GussoMap-${{ steps.v.outputs.version }}.zip" GussoMap
@@ -66,6 +83,7 @@ jobs:
           } 2>&1 | tee -a release.log
 
       - name: Upload to CurseForge
+        if: steps.v.outputs.done == 'no'
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
           PROJECT: ${{ steps.v.outputs.project }}
@@ -77,19 +95,22 @@ jobs:
         run: python3 .github/upload_curseforge.py 2>&1 | tee -a release.log
 
       - name: GitHub release
+        if: steps.v.outputs.done == 'no'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           {
+            TAG="v${{ steps.v.outputs.version }}"
             ZIP="GussoMap-${{ steps.v.outputs.version }}.zip"
-            if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
-              gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber
+            if gh release view "$TAG" > /dev/null 2>&1; then
+              gh release upload "$TAG" "$ZIP" --clobber
             else
-              gh release create "$GITHUB_REF_NAME" "$ZIP" --title "Gusso Map ${{ steps.v.outputs.version }}" --notes-file changelog.md
+              gh release create "$TAG" "$ZIP" --target "$GITHUB_SHA" --title "Gusso Map ${{ steps.v.outputs.version }}" --notes-file changelog.md
             fi
           } 2>&1 | tee -a release.log
 
       - name: Mark it uploaded
+        if: steps.v.outputs.done == 'no'
         run: |
           git tag "cf/${{ steps.v.outputs.version }}" "$GITHUB_SHA"
           git push origin "cf/${{ steps.v.outputs.version }}"
@@ -102,10 +123,10 @@ jobs:
           mkdir -p /tmp/report && cd /tmp/report
           git init -q
           {
-            echo "$GITHUB_REF_NAME failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "$GITHUB_REF_NAME $GITHUB_SHA failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo
             tail -n 200 "$GITHUB_WORKSPACE/release.log" 2>/dev/null || echo "(no log)"
           } > release.log
           git add release.log
-          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -qm "Release log: $GITHUB_REF_NAME"
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -qm "Release log: $GITHUB_REF_NAME $GITHUB_SHA"
           git push -fq "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/ci-log
