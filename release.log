@@ -1,0 +1,19 @@
+release ba176b6d6a0e14677aab114f5125dad4b51b9c6d failed: https://github.com/MarekGusso/GussoMap/actions/runs/46002885297
+
+Gusso Map 2.10.2 (release) for 1.60.1, CurseForge project 1834818
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+
+Service restarts being deferred:
+ systemctl restart hosted-compute-agent.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+68 passed, 0 failed
+334 passed, 0 failed
+The repository secret CF_API_KEY is missing or empty (GitHub: Settings > Secrets and variables > Actions)
