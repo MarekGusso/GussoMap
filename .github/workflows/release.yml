@@ -2,7 +2,8 @@ name: Release
 
 # A tag v<version> (the version in GussoMap.toc and GussoMap.lua): tested, packaged, uploaded to
 # CurseForge (WoW Forever) with that version's section of CHANGELOG.md, and put on GitHub as a
-# release. Done: a tag cf/<version> marks it. Failed: the log on the branch ci-log.
+# release (or its zip added to the release made with the tag on GitHub). Done: a tag cf/<version>
+# marks it. Failed: the log on the branch ci-log.
 on:
   push:
     tags: ["v*"]
@@ -79,8 +80,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "GussoMap-${{ steps.v.outputs.version }}.zip" \
-            --title "Gusso Map ${{ steps.v.outputs.version }}" --notes-file changelog.md 2>&1 | tee -a release.log
+          {
+            ZIP="GussoMap-${{ steps.v.outputs.version }}.zip"
+            if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+              gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber
+            else
+              gh release create "$GITHUB_REF_NAME" "$ZIP" --title "Gusso Map ${{ steps.v.outputs.version }}" --notes-file changelog.md
+            fi
+          } 2>&1 | tee -a release.log
 
       - name: Mark it uploaded
         run: |
