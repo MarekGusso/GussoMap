@@ -12,7 +12,8 @@ import urllib.request
 import uuid
 
 HOST = "https://wow.curseforge.com"
-TOKEN = os.environ["CF_API_KEY"]
+RAW_TOKEN = os.environ.get("CF_API_KEY", "")
+TOKEN = RAW_TOKEN.strip()
 PROJECT = os.environ["PROJECT"]
 GAME = os.environ["GAME"]
 VERSION = os.environ["VERSION"]
@@ -24,10 +25,24 @@ CHANGELOG = os.environ["CHANGELOG"]
 OPTIONAL = ["questie", "handynotes", "gathermate2"]
 
 
+def refused(e):
+    """What CurseForge said, and what to check (the token itself never shown: only its length)."""
+    body = e.read().decode(errors="replace")[:500]
+    hint = ""
+    if e.code in (401, 403):
+        hint = (f" The token was refused: check the repository secret CF_API_KEY (an API token from "
+                f"authors.curseforge.com > Settings > API Tokens; {len(TOKEN)} characters here"
+                f"{', whitespace round it taken off' if TOKEN != RAW_TOKEN else ''}).")
+    return f"HTTP {e.code} {e.reason}: {body}{hint}"
+
+
 def get(path):
     req = urllib.request.Request(HOST + path, headers={"X-Api-Token": TOKEN})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        sys.exit(f"CurseForge {path}: {refused(e)}")
 
 
 def game_version_id():
@@ -38,7 +53,7 @@ def game_version_id():
         try:
             forever = {t["id"] for t in get("/api/game/version-types")
                        if "forever" in (str(t.get("name", "")) + " " + str(t.get("slug", ""))).lower()}
-        except urllib.error.URLError:
+        except SystemExit:
             forever = set()
         versions = [v for v in versions if v.get("gameVersionTypeID") in forever]
     if len(versions) != 1:
@@ -47,6 +62,8 @@ def game_version_id():
 
 
 def upload():
+    if not TOKEN:
+        sys.exit("The repository secret CF_API_KEY is missing or empty (GitHub: Settings > Secrets and variables > Actions)")
     if not PROJECT.isdigit():
         sys.exit("No CurseForge project ID: add '## X-Curse-Project-ID: <id>' to GussoMap.toc")
     with open(CHANGELOG, encoding="utf-8") as f:
@@ -76,7 +93,7 @@ def upload():
         with urllib.request.urlopen(req, timeout=300) as r:
             answer = r.read().decode()
     except urllib.error.HTTPError as e:
-        sys.exit(f"CurseForge upload failed: HTTP {e.code}: {e.read().decode(errors='replace')}")
+        sys.exit(f"CurseForge upload failed: {refused(e)}")
     print(f"Uploaded {os.path.basename(ZIP)} to CurseForge: {answer}")
 
 
