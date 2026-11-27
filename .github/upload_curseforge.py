@@ -1,6 +1,6 @@
 """Upload the packaged addon to CurseForge (WoW Forever), as the Release workflow runs it.
 
-Environment: CF_API_KEY (the project's upload token, a repository secret), PROJECT (CurseForge
+Environment: CF_API_KEY (the upload token, from the repository secret CURSEFORGE), PROJECT (CurseForge
 project ID), GAME (the game version, e.g. 1.60.1), VERSION, TYPE (release | beta | alpha),
 ZIP (the file), CHANGELOG (a Markdown file).
 """
@@ -30,7 +30,7 @@ def refused(e):
     body = e.read().decode(errors="replace")[:500]
     hint = ""
     if e.code in (401, 403):
-        hint = (f" The token was refused: check the repository secret CF_API_KEY (an API token from "
+        hint = (f" The token was refused: check the repository secret CURSEFORGE (an API token from "
                 f"authors.curseforge.com > Settings > API Tokens; {len(TOKEN)} characters here"
                 f"{', whitespace round it taken off' if TOKEN != RAW_TOKEN else ''}).")
     return f"HTTP {e.code} {e.reason}: {body}{hint}"
@@ -63,7 +63,7 @@ def game_version_id():
 
 def upload():
     if not TOKEN:
-        sys.exit("The repository secret CF_API_KEY is missing or empty (GitHub: Settings > Secrets and variables > Actions)")
+        sys.exit("The repository secret CURSEFORGE is missing or empty (GitHub: Settings > Secrets and variables > Actions)")
     if not PROJECT.isdigit():
         sys.exit("No CurseForge project ID: add '## X-Curse-Project-ID: <id>' to GussoMap.toc")
     with open(CHANGELOG, encoding="utf-8") as f:

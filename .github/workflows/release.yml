@@ -85,7 +85,7 @@ jobs:
       - name: Upload to CurseForge
         if: steps.v.outputs.done == 'no'
         env:
-          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          CF_API_KEY: ${{ secrets.CURSEFORGE }}
           PROJECT: ${{ steps.v.outputs.project }}
           GAME: ${{ steps.v.outputs.game }}
           VERSION: ${{ steps.v.outputs.version }}

@@ -58,4 +58,4 @@ MIT – see `LICENSE`.
 
 1. Set the new version in `GussoMap/GussoMap.toc` (`## Version`) and `GussoMap/GussoMap.lua` (`VERSION`).
 2. Add a `## <version>` section to `CHANGELOG.md`: it becomes the file's changelog on CurseForge.
-3. Push it to the branch `release` (`git push origin main:release`), or make the tag `v<version>` on GitHub. GitHub Actions runs the tests, packages `GussoMap-<version>.zip`, uploads it to CurseForge (WoW Forever, with the repository secret `CF_API_KEY`) and makes the GitHub release `v<version>`. A tag `cf/<version>` marks it done; a version out already is left alone. A failed run leaves its log on the branch `ci-log`.
+3. Push it to the branch `release` (`git push origin main:release`), or make the tag `v<version>` on GitHub. GitHub Actions runs the tests, packages `GussoMap-<version>.zip`, uploads it to CurseForge (WoW Forever, with the repository secret `CURSEFORGE`) and makes the GitHub release `v<version>`. A tag `cf/<version>` marks it done; a version out already is left alone. A failed run leaves its log on the branch `ci-log`.
