@@ -21,7 +21,7 @@
 -- quests beside the map), Social.lua (guild and friends), Search.lua, Settings.lua.
 
 local ADDON_NAME, ns = ...
-local VERSION = "2.11.0"
+local VERSION = "2.12.0"
 
 local WORLD = 947
 local MEDIA = "Interface\\AddOns\\GussoMap\\Media\\"

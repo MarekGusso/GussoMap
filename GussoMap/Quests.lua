@@ -11,10 +11,13 @@
 -- game's waypoint and arrow at the nearest of its places), shared with the group or abandoned;
 -- right-click gives the same as a menu, Shift+click its link in chat. A dungeon's quests open over its
 -- card the same way; one you haven't got shows where it's taken and handed in, its rewards, and the
--- way to its giver (Questie's and DungeonJournal's data). The quest navigated to sits on the map on
--- Blizzard's gold ring. Blizzard's quest log and map are never opened or changed (only the game's quest
--- functions; an item used through Blizzard's own button for it), so nothing here can make the game
--- report "Interface action failed". Which item an objective wants comes from Questie's database.
+-- way to its giver (Questie's and DungeonJournal's data). Where Questie shows nothing for a quest of
+-- yours (a quest it doesn't know, its objectives' icons off in its settings, an objective it can't
+-- place), the game's own place for it, as Blizzard's map has it: a marker there, and the page and the
+-- navigation go there. The quest navigated to sits on the map on Blizzard's gold ring. Blizzard's quest
+-- log and map are never opened or changed (only the game's quest functions; an item used through
+-- Blizzard's own button for it), so nothing here can make the game report "Interface action failed".
+-- Which item an objective wants comes from Questie's database.
 
 local _, ns = ...
 local Geo, View, V, UI, Marks, Hover, Pins, Over = ns.Geo, ns.View, ns.V, ns.UI, ns.Marks, ns.Hover, ns.Pins, ns.Over
@@ -308,6 +311,7 @@ function Q.read()
     end
   end
   Q.log, Q.ah, Q.done = out, ah, done
+  Q.readAt, Q.stale = GetTime(), false
   return out
 end
 
@@ -335,15 +339,119 @@ function Q.icons(id)
       local wx, wy = Geo.toWorld(icon.UiMapID, x, y)
       if wx then
         local w = icon.GetWidth and icon:GetWidth()
+        local tex = type(icon.texture) == "table" and icon.texture.GetTexture and icon.texture:GetTexture()
         out[#out + 1] = { wx = wx, wy = wy, kind = type(icon.data) == "table" and icon.data.Type or nil, m = icon.UiMapID, x = x, y = y,
-          size = clamp((type(w) == "number" and w > 0) and w * 1.45 or 18, 14, 28), hidden = (icon.hidden or icon._needsUnload) and true or nil }
+          size = clamp((type(w) == "number" and w > 0) and w * 1.45 or 18, 14, 28), hidden = (icon.hidden or icon._needsUnload) and true or nil,
+          tex = tex }
       end
     end
   end
   return out
 end
 
--- the icons that matter now: where to hand it in once it's done, else its objectives
+---------------------------------------------------------------------------------------------------
+-- the game's own place for a quest of yours, as Blizzard's map shows it (its quest POI): where to hand
+-- it in once it's done, else where what's left to do is. Where Questie has none for a quest (one it
+-- doesn't know, Forever's own; an objective it can't place; its objectives' icons turned off in its
+-- settings, or hidden in places you haven't been to), this one is shown, framed, ringed, navigated to
+---------------------------------------------------------------------------------------------------
+Q.poiCache = {}
+local DISC, ICON = 28, 18   -- px: the game's marker, as Blizzard's map draws a quest (its round button)
+
+-- a map's quests as the game places them there: [questID] = { x, y }
+local function poisOn(m)
+  local c = Q.poiCache[m]
+  if c then return c end
+  c = {}
+  for _, e in ipairs(call(C_QuestLog and C_QuestLog.GetQuestsOnMap, m) or {}) do
+    local id = type(e) == "table" and num(e.questID)
+    if id and not plain(e.isMapIndicatorQuest) then
+      local x, y = num(e.x), num(e.y)
+      if x and y then c[id] = { x, y } end
+    end
+  end
+  Q.poiCache[m] = c
+  return c
+end
+
+-- a dungeon's entrance, on the map of the world, by its map's name (its floor's: its dungeon's), as
+-- OpenMap's entrances have it (Places.lua)
+local function entranceOf(m)
+  local P, places = ns.Places, ns.MapPlaces
+  if not (P and P.entrancePoint and places and type(places.instances) == "table") then return end
+  for _ = 1, 3 do
+    local info = call(C_Map.GetMapInfo, m)
+    local name = type(info) == "table" and text(info.name)
+    if not name then return end
+    name = name:lower()
+    for _, e in ipairs(places.instances) do
+      for _, inst in ipairs(e[4] or {}) do
+        if type(inst[2]) == "string" and inst[2]:lower() == name then return P.entrancePoint(e) end
+      end
+    end
+    m = num(info.parentMapID)
+    if not m or Geo.rect(m) then return end
+  end
+end
+
+-- { wx, wy, m, x, y, game = true, via ("dungeon": its entrance; "waypoint": the game's way there), size }
+-- the map the game has a quest on: where it's done (not the next step on the way), else what it says
+local function questMap(id)
+  local m = num(call(GetQuestUiMapID, id, true))
+  if not m or m <= 0 then m = num(call(GetQuestUiMapID, id)) end
+  if m and m > 0 then return m end
+end
+
+function Q.gamePlace(q)
+  local id = q.id
+  local m = questMap(id)
+  if not m then return end
+  local wx, wy, pm, x, y, via
+  local onWorld = Geo.rect(m) ~= nil
+  local p = onWorld and poisOn(m)[id]
+  if p then
+    wx, wy = Geo.toWorld(m, p[1], p[2])
+    pm, x, y = m, p[1], p[2]
+  end
+  if not wx and not onWorld then
+    wx, wy = entranceOf(m)
+    if wx then via = "dungeon" end
+  end
+  if not wx then
+    local wm, wpx, wpy = call(C_QuestLog and C_QuestLog.GetNextWaypoint, id)
+    wm, wpx, wpy = num(wm), num(wpx), num(wpy)
+    if wm and wpx and wpy and Geo.rect(wm) then
+      wx, wy = Geo.toWorld(wm, wpx, wpy)
+      pm, x, y, via = wm, wpx, wpy, "waypoint"
+    end
+  end
+  if not wx then return end
+  if not pm then
+    local chain = Geo.chain(wx, wy)
+    pm = chain[#chain]
+    if pm then x, y = Geo.fromWorld(pm, wx, wy) end
+  end
+  return { wx = wx, wy = wy, m = pm, x = x, y = y, game = true, via = via, size = DISC, kind = q.complete and "complete" or "game" }
+end
+
+-- the zone a place is in (its rectangle on the world)
+local function zoneRect(wx, wy)
+  local chain = Geo.chain(wx, wy)
+  return Geo.rect(chain[3] or chain[#chain])
+end
+
+-- Questie shows the quest there already: one of its icons, shown, in the zone of the game's place
+local function covered(pick, g)
+  local l, t, r, b = zoneRect(g.wx, g.wy)
+  if not l then return false end
+  for _, p in ipairs(pick) do
+    if not p.hidden and p.wx >= l and p.wx <= r and p.wy >= t and p.wy <= b then return true end
+  end
+  return false
+end
+
+-- the places that matter now: Questie's icons (where to hand it in once it's done, else its
+-- objectives), and the game's own place where Questie shows nothing in its zone; and the game's
 local function wanted(q)
   local all = Q.icons(q.id)
   local pick = {}
@@ -354,9 +462,12 @@ local function wanted(q)
       pick[#pick + 1] = p
     end
   end
+  local g = Q.gamePlace(q)
+  if g and not covered(pick, g) then pick[#pick + 1] = g end
   if #pick == 0 then pick = all end
-  return pick
+  return pick, g
 end
+Q.wanted = wanted
 
 Q.ring = Marks.new("questRing", { level = 25, hit = 0 })
 
@@ -390,21 +501,68 @@ local function frame(points)
   return true
 end
 
+-- the map on a quest: on the zone the game has it in, as Blizzard's map opens on it (Questie's places
+-- there, and the game's own); no place known, the game's map for it, else the quest log's zone for it
 function Q.go(q, zone)
-  local points = q and wanted(q) or {}
+  local points, g = {}, nil
+  if q then points, g = wanted(q) end
+  if g then
+    local l, t, r, b = zoneRect(g.wx, g.wy)
+    if l then
+      local near = {}
+      for _, p in ipairs(points) do
+        if p.wx >= l and p.wx <= r and p.wy >= t and p.wy <= b then near[#near + 1] = p end
+      end
+      if #near > 0 then points = near end
+    end
+  end
   if frame(points) then
     if #points == 1 then Over.startPing(points[1].wx, points[1].wy) end
-  else
-    local id = Geo.byName(zone or (q and q.header))
-    if id then View.fitMap(id) end
+    return
   end
+  local m = q and questMap(q.id)
+  if m and Geo.rect(m) then
+    View.fitMap(m)
+    return
+  end
+  local id = Geo.byName(zone or (q and q.header))
+  if id then View.fitMap(id) end
 end
 
 -- the quest navigated to (from its page here, or by the game: Blizzard's map, its tracker): its icons
 -- on Blizzard's own gold ring and glow, the way Blizzard's map shows the quest it navigates to, for
 -- as long as it's followed (under Questie's icons, from the zoom they show at)
+ns.DEFAULTS.gamePOI = true
+local POI_DISC, POI_DONE, POI_GOING, POI_GOING_LIT, POI_WAY =
+  "UI-QuestPoi-QuestNumber", "UI-QuestIcon-TurnIn-Normal", "Quest-In-Progress-Icon-yellow", "Quest-In-Progress-Icon-Brown",
+  "poi-traveldirections-arrow"
+
+-- an atlas's own shape in a box this big (not stretched square)
+local function atlasBox(name, size)
+  local info = call(C_Texture and C_Texture.GetAtlasInfo, name)
+  local w = type(info) == "table" and num(info.width)
+  local h = type(info) == "table" and num(info.height)
+  if w and h and w > 0 and h > 0 then
+    local k = size / math.max(w, h)
+    return w * k, h * k
+  end
+  return size, size
+end
+
+-- a quest's icon on the game's marker: a ? to hand it in, the arrow of the way there, else in progress
+-- (Blizzard's darker one on the gold ring of the one navigated to)
+local function poiIcon(q, g, lit)
+  return (q.complete and POI_DONE) or (g.via == "waypoint" and POI_WAY) or (lit and POI_GOING_LIT) or POI_GOING
+end
+local function poiFallback(q)
+  return q.complete and "Interface\\GossipFrame\\ActiveQuestIcon" or "Interface\\GossipFrame\\IncompleteQuestIcon"
+end
+
 local NAV_RING, NAV_GLOW = "UI-QuestPoi-QuestNumber-SuperTracked", "UI-QuestPoi-OuterGlow"
-Q.navRing = Marks.new("questNav", { level = 19, minZoom = ns.DETAIL_FADE[1], hit = 0 })
+Q.navRing = Marks.new("questNav", { level = 19, minZoom = 0, hit = 0 })
+-- (zoomed out, under the zoom Questie's icons and the game's markers show from: the icons of the quest
+-- navigated to on the ring all the same, as Blizzard's continent map shows the quest it navigates to)
+Q.navIcon = Marks.new("questNavIcon", { level = 21, minZoom = 0, maxZoom = ns.DETAIL_FADE[1] - 1e-6, hit = 0 })
 
 -- the quest navigated to: the one the game's arrow points at (a quest it navigates to: from Blizzard's
 -- map, its tracker, or here where Questie has no place for it), else ours (the arrow on our waypoint)
@@ -419,13 +577,15 @@ local navKey
 function Q.ringNav(force)
   local id = Q.navID()
   local db = ns.db()
-  local items, parts = {}, {}
-  if id and db and db.questie and num(call(C_QuestLog.GetLogIndexForQuestID, id)) then
+  local items, icons, parts = {}, {}, {}
+  if id and db and num(call(C_QuestLog.GetLogIndexForQuestID, id)) then
     local q = { id = id, complete = plain(call(C_QuestLog.IsComplete, id)) == true }
     local ring, glow = Marks.hasAtlas(NAV_RING), Marks.hasAtlas(NAV_GLOW)
     for _, p in ipairs(wanted(q)) do
-      if not p.hidden then
-        local s = p.size * 1.5 + 2
+      -- (Questie's icons while they're shown; the game's marker, while it is: its own round button
+      -- this one, gold)
+      if not p.hidden and ((p.game and db.gamePOI) or (not p.game and db.questie)) then
+        local s = p.game and p.size or (p.size * 1.5 + 2)
         local it = { wx = p.wx, wy = p.wy, size = s }
         if ring then it.atlas = NAV_RING else it.tex, it.r, it.g, it.b = MEDIA .. "Ring", 1, 0.85, 0.25 end
         if glow then
@@ -434,7 +594,15 @@ function Q.ringNav(force)
           it.under = { tex = MEDIA .. "Glow", size = s * 1.5, r = 1, g = 0.75, b = 0.2, a = 0.55 }
         end
         items[#items + 1] = it
-        parts[#parts + 1] = ("%.1f:%.1f:%.0f"):format(p.wx, p.wy, s)
+        local ic = { wx = p.wx, wy = p.wy }
+        if p.game then
+          ic.atlas, ic.tex, ic.size = poiIcon(q, p, true), poiFallback(q), ICON
+          ic.w, ic.h = atlasBox(ic.atlas, ICON)
+        else
+          ic.tex, ic.size = p.tex, p.size
+        end
+        if ic.tex or ic.atlas then icons[#icons + 1] = ic end
+        parts[#parts + 1] = ("%.1f:%.1f:%.0f:%s"):format(p.wx, p.wy, s, tostring(ic.atlas or ic.tex))
       end
     end
   end
@@ -442,6 +610,96 @@ function Q.ringNav(force)
   if force or key ~= navKey then
     navKey = key
     Marks.setItems(Q.navRing, items)
+    Marks.setItems(Q.navIcon, icons)
+  end
+end
+
+---------------------------------------------------------------------------------------------------
+-- the game's places on the map: Blizzard's own marker for a quest of yours (its round button; on it
+-- a ? to hand the quest in, else the quest in progress, or the arrow of the game's way there) where
+-- Questie shows nothing for it in that zone. The one navigated to as Blizzard's map shows it: on the
+-- gold ring (its own button off). Point at one: the quest and what's left to do (its area lit); click:
+-- its page; Shift+click: tracked, or not any more
+---------------------------------------------------------------------------------------------------
+local function poiTip(set, items, tip)
+  local ids = {}
+  for n, it in ipairs(items) do
+    local q, g = it.quest, it.place
+    ids[#ids + 1] = q.id
+    if n > 1 then tip:AddLine(" ") end
+    local r, gg, b = difficulty(q.level)
+    tip:AddLine((q.level > 0 and ("[" .. q.level .. "] ") or "") .. q.title, r, gg, b)
+    if g.via == "dungeon" then
+      local info = call(C_Map.GetMapInfo, questMap(q.id))
+      local name = type(info) == "table" and text(info.name)
+      tip:AddLine("In " .. (name or "a dungeon") .. ": its entrance", 0.75, 0.75, 0.75)
+    elseif g.via == "waypoint" then
+      tip:AddLine(text(call(C_QuestLog and C_QuestLog.GetNextWaypointText, q.id)) or "On the way there", 0.75, 0.75, 0.75, true)
+    end
+    if q.complete then
+      local t = Q.turnIn(q.id)
+      tip:AddLine("Complete - turn in" .. (t.npc and (" to: " .. t.npc) or ""), 0.3, 1, 0.3, true)
+    else
+      for _, o in ipairs(q.objectives) do
+        if not o.done then tip:AddLine("- " .. o.text, 1, 1, 1, true) end
+      end
+    end
+  end
+  if ns.Areas then ns.Areas.hover(ids) end   -- (its area lit, as over Questie's icon)
+  tip:AddLine("Click: quest details   Shift+click: track", 0.6, 0.8, 1)
+end
+
+local function poiClick(set, it)
+  local q = it.quest
+  if IsShiftKeyDown() then
+    Q.shiftClick(q)
+    return true
+  end
+  return Q.openByID(q.id)
+end
+
+local function poiLeave()
+  if ns.Areas then ns.Areas.hover(nil) end
+end
+
+Q.poi = Marks.new("questPOI", { level = 21, minZoom = ns.DETAIL_FADE[1], hit = 11, tip = poiTip, click = poiClick, leave = poiLeave })
+
+local poiKey
+function Q.poiRebuild(force)
+  local db = ns.db()
+  local items, parts = {}, {}
+  if db and db.gamePOI then
+    if Q.stale or not Q.readAt or GetTime() - Q.readAt > 2 then Q.read() end
+    Q.poiCache = {}
+    local nav = Q.navID()
+    local disc = Marks.hasAtlas(POI_DISC)
+    for _, group in ipairs(Q.log) do
+      for _, q in ipairs(group.quests) do
+        local pts, g = wanted(q)
+        local shown = false
+        for _, p in ipairs(g and not q.failed and pts or {}) do
+          if p == g then shown = true end
+        end
+        if shown then
+          local lit = q.id == nav
+          local icon = poiIcon(q, g, lit)
+          local w, h = atlasBox(icon, ICON)
+          local it = { wx = g.wx, wy = g.wy, atlas = icon, w = w, h = h, size = ICON, quest = q, place = g, tex = poiFallback(q) }
+          if not lit then
+            -- (its round button: the gold one of the ring, Q.ringNav, while it's navigated to)
+            it.under = disc and { atlas = POI_DISC, size = DISC }
+              or { tex = MEDIA .. "Dot", size = DISC * 0.8, r = 0.13, g = 0.1, b = 0.05, a = 0.85 }
+          end
+          items[#items + 1] = it
+          parts[#parts + 1] = ("%d:%.1f:%.1f:%s"):format(q.id, g.wx, g.wy, icon)
+        end
+      end
+    end
+  end
+  local key = table.concat(parts, " ")
+  if force or key ~= poiKey then
+    poiKey = key
+    Marks.setItems(Q.poi, items)
   end
 end
 
@@ -484,8 +742,9 @@ end
 
 function Q.isNav(q) return Q.nav ~= nil and Q.nav.id == q.id end
 
--- the game's waypoint and arrow at the nearest of its places that matter now (else the game's own
--- navigation to the quest, where it has one)
+-- the game's waypoint and arrow at the nearest of its places that matter now; the nearest the game's
+-- own place (or none known): the game's own navigation to the quest, its arrow and its way there (a
+-- dungeon's entrance, a boat ...), as Blizzard's map navigates
 function Q.navigate(q, quiet)
   local best, bd
   local px, py = Geo.unit("player")
@@ -493,17 +752,17 @@ function Q.navigate(q, quiet)
     local d = px and ((p.wx - px) ^ 2 + (p.wy - py) ^ 2) or 0
     if not bd or d < bd then best, bd = p, d end
   end
-  if best and Pins.setWaypoint(best.m, best.x, best.y) then
+  if best and not best.game and Pins.setWaypoint(best.m, best.x, best.y) then
     Q.nav = { id = q.id, complete = q.complete, wx = best.wx, wy = best.wy, at = GetTime() }
   elseif C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
     call(C_SuperTrack.SetSuperTrackedQuestID, q.id)
     Q.nav = { id = q.id, complete = q.complete, game = true, at = GetTime() }
-    if not quiet and not best then say("Questie has no place for this quest - the game's waypoint, if it has one") end
+    if not quiet and not best then say("no place known for this quest - the game's own arrow, if it has one") end
   else
     if not quiet then say("can't navigate to this quest") end
     return
   end
-  Q.dirty, Q.ringDirty = true, true
+  Q.dirty, Q.ringDirty, Q.poiDirty = true, true, true
 end
 
 local function ourWaypoint(nav)
@@ -521,7 +780,7 @@ function Q.stopNav()
     Pins.clearWaypoint()
   end
   sound("UI_MAP_WAYPOINT_SUPER_TRACK_OFF")
-  Q.dirty, Q.ringDirty = true, true
+  Q.dirty, Q.ringDirty, Q.poiDirty = true, true, true
 end
 
 -- (on each reading: done now, the arrow on to where it's handed in; gone from the log, the arrow
@@ -1525,7 +1784,7 @@ end
 
 table.insert(ns.hooks.build, Q.build)
 
-local nextFill, nextRing, nextFollow = 0, 0, 0
+local nextFill, nextRing, nextFollow, nextPoi, soonestPoi = 0, 0, 0, 0, 0
 table.insert(ns.hooks.tick, function(now)
   local open = UI.panel and UI.panel:IsShown()
   if Q.dirty and open and now >= nextFill then
@@ -1543,9 +1802,17 @@ table.insert(ns.hooks.tick, function(now)
     Q.ringDirty = false
     Q.ringNav()
   end
+  -- (the game's places: as your quests or the game's places for them change, else every few seconds)
+  if (Q.poiDirty and now >= soonestPoi) or now >= nextPoi then
+    nextPoi, soonestPoi = now + 2, now + 0.3
+    Q.poiDirty = false
+    Q.poiRebuild()
+  end
 end)
 table.insert(ns.hooks.show, function()
   if UI.panel and UI.panel:IsShown() then Q.dirty = true end
+  Q.stale = true
+  Q.poiRebuild(true)
   Q.ringNav(true)
 end)
 table.insert(ns.hooks.hide, function()
@@ -1557,13 +1824,16 @@ table.insert(ns.hooks.hide, function()
 end)
 table.insert(ns.hooks.setting, function(key, value)
   if key == "questList" and UI.panel then UI.panel:SetShown(value and true or false) end
-  if key == "questie" then Q.ringDirty = true end
+  if key == "questie" or key == "gamePOI" then
+    Q.ringDirty = true
+    Q.poiRebuild(true)
+  end
 end)
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUEST_TURNED_IN", "UNIT_QUEST_LOG_CHANGED",
   "QUEST_WATCH_LIST_CHANGED", "SUPER_TRACKING_CHANGED", "USER_WAYPOINT_UPDATED", "GET_ITEM_INFO_RECEIVED",
-  "BAG_UPDATE_DELAYED" }) do
+  "BAG_UPDATE_DELAYED", "QUEST_POI_UPDATE" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event)
@@ -1571,5 +1841,8 @@ ev:SetScript("OnEvent", function(_, event)
   local open = UI.panel and UI.panel:IsShown()
   if (event == "GET_ITEM_INFO_RECEIVED" or event == "BAG_UPDATE_DELAYED") and not open then return end
   if event == "SUPER_TRACKING_CHANGED" or event == "USER_WAYPOINT_UPDATED" or event == "QUEST_LOG_UPDATE" then Q.ringDirty = true end
+  if event ~= "GET_ITEM_INFO_RECEIVED" and event ~= "BAG_UPDATE_DELAYED" then
+    Q.stale, Q.poiDirty = true, true   -- (your quests, or the game's places for them)
+  end
   Q.dirty = true
 end)

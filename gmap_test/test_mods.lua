@@ -910,6 +910,14 @@ check(#ring.active == 1 and ring.items[1].gmT and ring.items[1].gmT[1].atlas == 
   and ring.items[1].gmT[2].blend == "ADD", "drawn (Blizzard's atlas, the glow added)")
 M.tick(0.6, 6)
 check(#ring.items == 1, "still there a while later")
+ns.View.glide(q1.wx, q1.wy, ns.View.fitWorld() * 1.2)
+M.tick(0.02, 40)
+local ni = setAt("questNavIcon")
+check(#ni.active == 1 and ni.active[1].tex == "Interface\\Questie\\icon_monster" and #ring.active == 1 and active("questie") == 0,
+  "zoomed out past Questie's icons: the quest navigated to all the same, its icon on the ring")
+ns.View.glide(q1.wx, q1.wy, ns.View.fitWorld() * 4)
+M.tick(0.02, 40)
+check(#ni.active == 0 and active("questie") > 0, "zoomed in: Questie's own icon")
 qIcon1.hidden = true
 M.tick(0.6, 2)
 check(#ring.items == 0, "its icon hidden by Questie: no ring either")
@@ -1175,6 +1183,148 @@ check(find() and select(2, find()).gmT == before, "nothing changed: left as draw
 modules.HBDPins.worldmapPins[avail] = nil
 QI.rebuild()
 check(#set.items == 2, "gone again: Questie's two")
+end
+
+---------------------------------------------------------------------------------------------------
+-- where Questie shows nothing for a quest of yours (a quest it doesn't know, its objectives' icons off
+-- in its settings, an objective it can't place, hidden): the game's own place for it, as Blizzard's
+-- map shows it: a marker there, the quest's page and its navigation on it, ringed as Blizzard's
+---------------------------------------------------------------------------------------------------
+do
+local savedLog, savedOnMap, savedUi, savedObj = M.log, M.onMap[1411], GetQuestUiMapID, C_QuestLog.GetQuestObjectives
+M.log = { { title = "Durotar", isHeader = true }, { title = "Quest One", level = 5, questID = 1 }, { title = "Quest Two", level = 6, questID = 2 },
+  { title = "Eastern Plaguelands", isHeader = true }, { title = "The Lost Tablets", level = 58, questID = 7 },
+  { title = "Done Elsewhere", level = 10, questID = 8 }, { title = "Into the Chasm", level = 15, questID = 9 },
+  { title = "Deep Down", level = 20, questID = 13 } }
+M.complete[8] = true
+M.onMap[1411] = { { questID = 1, x = 0.52, y = 0.42 }, { questID = 2, x = 0.48, y = 0.38 }, { questID = 7, x = 0.30, y = 0.60 },
+  { questID = 8, x = 0.70, y = 0.70 } }
+M.maps[2002] = { name = "Unknown Depths", type = 4, parent = 1411 }
+local UI_MAP = { [1] = 1411, [2] = 1411, [7] = 1411, [8] = 1411, [9] = 2000, [13] = 2002 }
+GetQuestUiMapID = function(id, ignoreWaypoints) return UI_MAP[id] or 0 end
+C_QuestLog.GetNextWaypoint = function(id) if id == 13 then return 1411, 0.40, 0.50 end end
+C_QuestLog.GetNextWaypointText = function(id) if id == 13 then return "Take the path down" end end
+C_QuestLog.GetQuestObjectives = function(id)
+  if id == 7 then return { { text = "Third Mosh'aru Tablet: 0/1", finished = false, type = "item", numFulfilled = 0, numRequired = 1 } } end
+  return savedObj(id)
+end
+M.fire("QUEST_LOG_UPDATE")
+M.fire("QUEST_POI_UPDATE")
+ns.View.glide(q1.wx, q1.wy, ns.View.fitWorld() * 4)
+M.tick(0.05, 40)
+local set = setAt("questPOI")
+local function byQuest()
+  local out = {}
+  for _, it in ipairs(set.items) do out[it.quest.id] = it end
+  return out
+end
+local P = byQuest()
+local w7x, w7y = ns.Geo.toWorld(1411, 0.30, 0.60)
+check(P[7] and near(P[7].wx, w7x) and near(P[7].wy, w7y) and P[7].atlas == "Quest-In-Progress-Icon-yellow" and P[7].under
+  and P[7].under.atlas == "UI-QuestPoi-QuestNumber", "a quest Questie shows nothing for: the game's marker where Blizzard's map has it")
+check(P[8] and P[8].atlas == "UI-QuestIcon-TurnIn-Normal", "done, Questie with no one to hand it in to: the game's ? where it's handed in")
+local rfc
+for _, e in ipairs(ns.MapPlaces.instances) do
+  for _, inst in ipairs(e[4]) do if inst[2] == "Ragefire Chasm" then rfc = e end end
+end
+local ex, ey = ns.Places.entrancePoint(rfc)
+check(P[9] and near(P[9].wx, ex) and near(P[9].wy, ey) and P[9].place.via == "dungeon", "in a dungeon: at its entrance")
+local w13x, w13y = ns.Geo.toWorld(1411, 0.40, 0.50)
+check(P[13] and near(P[13].wx, w13x) and P[13].atlas == "poi-traveldirections-arrow" and P[13].place.via == "waypoint",
+  "a dungeon without a known entrance: the game's way there, its arrow")
+check(not P[1] and not P[2], "Questie shows them there: no marker of the game's too")
+check(set.level > setAt("questie").level and set.minZoom == setAt("questie").minZoom, "over Questie's icons, from the zoom they show at")
+check(#set.active >= 3, "drawn (" .. #set.active .. ")")
+-- (Questie's icon hidden, as in a place you haven't been to: the game's marker in its place)
+qIcon1.hidden = true
+M.fire("QUEST_POI_UPDATE")
+M.tick(0.4, 2)
+P = byQuest()
+local w1x, w1y = ns.Geo.toWorld(1411, 0.52, 0.42)
+check(P[1] and near(P[1].wx, w1x) and near(P[1].wy, w1y), "Questie's icon hidden: the game's marker there")
+qIcon1.hidden = nil
+M.fire("QUEST_POI_UPDATE")
+M.tick(0.4, 2)
+check(not byQuest()[1], "shown again: Questie's only")
+-- the mouse over it: the quest and what's left to do, its area lit; a click: its page
+local it7 = byQuest()[7]
+ns.View.glide(it7.wx, it7.wy, ns.View.fitWorld() * 4)
+M.tick(0.05, 40)
+it7 = byQuest()[7]
+local s2, found = ns.Marks.at(it7.px, it7.py)
+check(s2 == set and found[1] == it7, "the mouse over it: it")
+GameTooltip:SetOwner(view)
+set.tip(set, found, GameTooltip)
+local lines = table.concat(GameTooltip.lines, " | ")
+check(lines:find("The Lost Tablets", 1, true) and lines:find("Third Mosh'aru Tablet: 0/1", 1, true) and lines:find("Click: quest details", 1, true),
+  "its tooltip: the quest, what's left to do, what a click does: " .. lines)
+check(ns.Areas.hovered and ns.Areas.hovered[7], "its area lit")
+set.leave(set, found)
+check(ns.Areas.hovered == nil, "and not any more")
+GameTooltip:SetOwner(view)
+set.tip(set, { byQuest()[9] }, GameTooltip)
+check(table.concat(GameTooltip.lines, " | "):find("In Ragefire Chasm: its entrance", 1, true), "a dungeon's: says so")
+GameTooltip:SetOwner(view)
+set.tip(set, { byQuest()[13] }, GameTooltip)
+check(table.concat(GameTooltip.lines, " | "):find("Take the path down", 1, true), "the way there: the game's words for it")
+check(set.click(set, it7) and QL.detail == 7 and QL.dpage.shown, "a click: its page")
+-- its page: the map on the game's place, zoomed in as far as its area shows
+ns.View.glide(q1.wx + 150, q1.wy + 100, ns.View.fitWorld() * 1.2)
+M.tick(0.05, 40)
+QL.open(QL.byId(7))
+M.tick(0.02, 40)
+local s = view.child.scale
+local seen = view.hs + (view:GetWidth() - 264) / (2 * s)
+check(near(seen, w7x, 0.5) and ns.View.zoom() >= ns.DETAIL_FADE[1], ("its page: the map on the game's place (%.2f vs %.2f), zoomed in"):format(seen, w7x))
+-- navigate: the game's own arrow to it (its way there), the marker on Blizzard's gold ring
+local wp = M.waypoint
+QL.buttons.nav.scripts.OnClick(QL.buttons.nav)
+check(M.stQuest == 7 and QL.nav and QL.nav.game and M.waypoint == wp, "Navigate: the game's own navigation to it, no waypoint of ours")
+M.tick(0.4, 3)
+local ring = setAt("questNav")
+it7 = byQuest()[7]
+check(#ring.items == 1 and near(ring.items[1].wx, w7x) and ring.items[1].size == 28,
+  "navigated: Blizzard's gold ring under it, as big as its button")
+check(it7.atlas == "Quest-In-Progress-Icon-Brown" and it7.under == nil, "its own button off, the icon Blizzard's for the one navigated to")
+ns.View.glide(it7.wx, it7.wy, ns.View.fitWorld() * 1.2)
+M.tick(0.05, 40)
+local ni = setAt("questNavIcon")
+check(#ni.active == 1 and ni.active[1].atlas == "Quest-In-Progress-Icon-Brown" and #ring.active == 1 and #set.active == 0,
+  "zoomed out: the quest navigated to all the same, on its ring (as Blizzard's continent map)")
+ns.View.glide(it7.wx, it7.wy, ns.View.fitWorld() * 4)
+M.tick(0.05, 40)
+check(#ni.active == 0 and #set.active > 0 and #ring.active == 1, "zoomed in: the marker itself")
+QL.buttons.nav.scripts.OnClick(QL.buttons.nav)
+M.tick(0.4, 3)
+check(QL.nav == nil and (M.stQuest or 0) == 0 and #ring.items == 0 and byQuest()[7].under ~= nil, "No arrow: the game's navigation off, as it was")
+QL.closeDetail()
+M.tick(0.6, 2)
+-- (the list pointed at: its marker ringed, as Questie's icons are)
+QL.light(QL.byId(8))
+local lit = setAt("questRing")
+check(#lit.items == 1 and near(lit.items[1].wx, byQuest()[8].wx), "pointed at in the list: its marker ringed")
+QL.light(nil)
+-- no place at all on a map of the world: the game's map for it; else the quest log's zone
+UI_MAP[14] = 1413
+QL.go({ id = 14, title = "Somewhere", complete = false, header = "Durotar" })
+M.tick(0.02, 40)
+local bl, bt, br, bb = ns.Geo.rect(1413)
+local cx = view.hs + view:GetWidth() / (2 * view.child.scale)
+check(cx > bl and cx < br, "no place known but its map: the map on that map (The Barrens)")
+-- the setting
+GussoMapAPI.Set("gamePOI", false)
+check(#set.items == 0, "the setting off: none")
+GussoMapAPI.Set("gamePOI", true)
+check(#set.items >= 4, "on: there")
+-- back as it was
+M.log, M.onMap[1411], GetQuestUiMapID, C_QuestLog.GetQuestObjectives = savedLog, savedOnMap, savedUi, savedObj
+C_QuestLog.GetNextWaypoint, C_QuestLog.GetNextWaypointText = nil, nil
+M.complete[8], M.maps[2002] = nil, nil
+M.fire("QUEST_LOG_UPDATE")
+M.fire("QUEST_POI_UPDATE")
+M.tick(0.6, 3)
+check(#set.items == 0, "none of the game's markers left")
+check(#M.errors == 0, "no errors (" .. #M.errors .. ")")
 end
 
 ---------------------------------------------------------------------------------------------------

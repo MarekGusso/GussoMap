@@ -31,6 +31,8 @@ local LIST = {
     { { "all", "All" }, { "one", "Just one" }, { "off", "Off" } } },
   { "check", "minimapAreas", "Quest areas on the minimap too",
     "The same areas on the minimap, of the zones round you (not while the minimap turns with you). Point at one: its quest and what's left to do there; click it: the quest's page beside the map, and the arrow to it." },
+  { "check", "gamePOI", "Your quests where Questie shows nothing",
+    "The game's own marker for a quest of yours, as on Blizzard's map (a ? where to hand it in, else where what's left to do is), wherever Questie shows nothing for it in that zone: a quest it doesn't know, objectives it can't place, or its objective icons turned off in its settings. Point at one for the quest, click it for its page; the quest's page and Navigate go there too." },
   { "check", "questie", "Quests from every zone",
     "Questie's icons in every zone: quests to pick up, objectives, where to turn in. The tooltips are Questie's. Shift+click: a quest of yours tracked (or not any more); one you can't pick up yet, hidden. The quest you navigate to sits on a gold ring, as on Blizzard's map.",
     "Questie" },
