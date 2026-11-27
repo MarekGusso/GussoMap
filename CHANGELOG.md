@@ -7,6 +7,7 @@ Each version's section is the changelog of its file on CurseForge.
 - The quest you navigate to sits on Blizzard's gold ring on the map, as on Blizzard's map – navigated from Gusso Map, Blizzard's map or the quest tracker.
 - NPC patrol paths (with Questie): where an NPC walks, as Questie draws it on the minimap, now on the map too, in Questie's colours; point at the NPC's icon and its path lights up. A setting.
 - Quest list: the items a quest has you use, with their icons, under the quest and on its page. Click one to use it (out of combat), Shift+click to link it.
+- Questie's icons on one another (an NPC you hand a quest in to who also has one for you): the ? on top, as on Blizzard's map, and the first to answer the mouse.
 
 ## 2.10.2
 

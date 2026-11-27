@@ -939,7 +939,8 @@ end
 -- icons on the map, for the other files (quests, dungeons, flight masters ...): sets of items at world
 -- points, each set its own layer over the map. Only the items in view get a texture (from the set's
 -- own pool); a set finds its items in view through a grid. An item: { wx, wy, tex | atlas, size,
--- r, g, b, a, coords, desat, blend, under = { the same, drawn under it } }. A set: level (1-30: draw order,
+-- r, g, b, a, coords, desat, blend, layer (its draw sublevel in the set: -8 to 7, 2 if none; its under's one
+-- lower), prio (the higher answers the mouse first), under = { the same, drawn under it } }. A set: level (1-30: draw order,
 -- and which answers the mouse first), minZoom / maxZoom, on, tip(set, items, tooltip), click(set,
 -- item, button) (true: handled), hit (px), leave(set)
 ---------------------------------------------------------------------------------------------------
@@ -1061,9 +1062,12 @@ function Marks.layoutSet(set)
               if not tx then
                 tx = table.remove(set.pool) or { set.frame:CreateTexture(nil, "OVERLAY", nil, 2) }
                 look(tx[1], it)
+                local layer = it.layer or 2
+                tx[1]:SetDrawLayer("OVERLAY", layer)
                 if it.under then
                   tx[2] = tx[2] or set.frame:CreateTexture(nil, "OVERLAY", nil, 1)
                   look(tx[2], it.under)
+                  tx[2]:SetDrawLayer("OVERLAY", it.under.layer or math.max(-8, layer - 1))
                   tx[2]:Show()
                 elseif tx[2] then
                   tx[2]:Hide()
@@ -1108,7 +1112,7 @@ function Marks.layout()
 end
 
 -- the items under a view point: of the topmost set that has any there (a set with hit 0 is only to
--- look at: a ring round something)
+-- look at: a ring round something); in a set, the one drawn on top first (its prio), else the nearest
 function Marks.at(px, py)
   for _, set in ipairs(Marks.ordered) do
     local found
@@ -1123,6 +1127,8 @@ function Marks.at(px, py)
     if found then
       if #found > 1 then
         table.sort(found, function(a, b)
+          local pa, pb = a.prio or 0, b.prio or 0
+          if pa ~= pb then return pa > pb end
           return (a.px - px) ^ 2 + (a.py - py) ^ 2 < (b.px - px) ^ 2 + (b.py - py) ^ 2
         end)
       end

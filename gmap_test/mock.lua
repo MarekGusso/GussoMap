@@ -317,7 +317,10 @@ function Region:SetBlendMode(m) self.blend = m end
 function Region:AddMaskTexture(m) self.masks = self.masks or {}; table.insert(self.masks, m) end
 function Region:RemoveMaskTexture(m) end
 function Region:IsObjectLoaded() return self.file ~= nil and M.now - (self.setAt or M.now) >= M.loadDelay end
-function Region:SetDrawLayer() end
+function Region:SetDrawLayer(layer, sub)
+  if sub then assert(sub >= -8 and sub <= 7, "sublevel out of range") end
+  self.drawLayer, self.sub = layer, sub
+end
 -- font strings
 function Region:SetText(t)
   local was = self.text

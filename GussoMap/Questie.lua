@@ -167,8 +167,13 @@ function Q.rebuild(force)
               local gr, gg, gb = glow:GetVertexColor()
               it.under = { tex = glow:GetTexture(), size = size * 1.25, r = gr, g = gg, b = gb, a = 0.9 }
             end
+            -- (Questie's own order of its icons, its frame levels: where they lie on one another, the
+            -- one to hand a quest in to over all, as on Blizzard's map)
+            local lvl = icon.GetFrameLevel and icon:GetFrameLevel()
+            local d = icon.data
+            it.prio = (type(lvl) == "number" and lvl or 0) + ((type(d) == "table" and d.Type == "complete") and 1000 or 0)
             items[#items + 1] = it
-            sum = sum + wx * 3.1 + wy * 7.7 + (a or 1) + (it.under and 1 or 0)
+            sum = sum + wx * 3.1 + wy * 7.7 + (a or 1) + (it.under and 1 or 0) + it.prio * 0.013
           end
         end
       end
@@ -177,7 +182,31 @@ function Q.rebuild(force)
   sum = sum + #items * 1000
   if force or sum ~= last then
     last = sum
+    Q.layers(items)
     Marks.setItems(Q.set, items)
+  end
+end
+
+-- drawn in that order: each icon's draw sublevel by its place in it (0 to 7, the one to hand in to on
+-- top), their glows under all of them (-8 to -1)
+function Q.layers(items)
+  local seen, order = {}, {}
+  for _, it in ipairs(items) do
+    if not seen[it.prio] then
+      seen[it.prio] = true
+      order[#order + 1] = it.prio
+    end
+  end
+  table.sort(order)
+  local rank, top = {}, #order - 1
+  for i, p in ipairs(order) do
+    local r = i - 1
+    if top > 7 then r = math.floor(r * 7 / top + 0.5) end
+    rank[p] = r
+  end
+  for _, it in ipairs(items) do
+    it.layer = rank[it.prio]
+    if it.under then it.under.layer = it.layer - 8 end
   end
 end
 

@@ -1130,6 +1130,54 @@ check(#M.errors == 0, "no errors (" .. #M.errors .. ")")
 end
 
 ---------------------------------------------------------------------------------------------------
+-- Questie's icons on one another (one NPC: a quest to hand in to him, another to pick up from him):
+-- drawn in Questie's order, the one to hand in to on top (as on Blizzard's map); and the one on top
+-- answers the mouse first
+---------------------------------------------------------------------------------------------------
+do
+local avail = icon("QuestieFrame4", 5, "available", 48, 38)   -- (where quest 2 is handed in)
+avail.glowTexture.shown = true
+avail.glowTexture:SetTexture("Interface\\Questie\\glow")
+qIcon1:SetFrameLevel(2016)
+avail:SetFrameLevel(2021)
+qIcon2:SetFrameLevel(2024)
+modules.HBDPins.worldmapPins[avail] = { x = 5, y = 6 }
+local QI = ns.QuestieIcons
+QI.rebuild(true)
+local set = setAt("questie")
+local function find()
+  local qa, qc, qo
+  for _, it in ipairs(set.items) do
+    if it.icon == avail then qa = it elseif it.icon == qIcon2 then qc = it elseif it.icon == qIcon1 then qo = it end
+  end
+  return qa, qc, qo
+end
+ns.View.glide(q2.wx, q2.wy, ns.View.fitWorld() * 4)
+M.tick(0.05, 40)
+local qa, qc, qo = find()
+check(qa and qc and qo and qc.layer > qa.layer and qa.layer > qo.layer, "Questie's order: to hand in, over to pick up, over an objective")
+check(qc.gmT and qa.gmT and qc.gmT[1].sub > qa.gmT[1].sub and qa.gmT[1].sub > qo.gmT[1].sub, "drawn so: the ? over the !")
+check(qa.gmT[2] and qa.gmT[2].sub < qo.gmT[1].sub, "a glow under every icon")
+local s2, found = ns.Marks.at(qc.px, qc.py)
+check(s2 == set and found[1] == qc and found[2] == qa, "the mouse over both: the one on top first (the ?)")
+-- (Questie's levels all the same: the one to hand in to on top all the same)
+qIcon1:SetFrameLevel(2016)
+avail:SetFrameLevel(2016)
+qIcon2:SetFrameLevel(2016)
+QI.rebuild()
+M.tick(0.05, 2)
+qa, qc, qo = find()
+check(qc.layer > qa.layer and qc.gmT and qc.gmT[1].sub > qa.gmT[1].sub, "no order from Questie: the ? on top still")
+-- (the next look the same: nothing drawn anew)
+local before = qc.gmT
+QI.rebuild()
+check(find() and select(2, find()).gmT == before, "nothing changed: left as drawn")
+modules.HBDPins.worldmapPins[avail] = nil
+QI.rebuild()
+check(#set.items == 2, "gone again: Questie's two")
+end
+
+---------------------------------------------------------------------------------------------------
 -- search
 ---------------------------------------------------------------------------------------------------
 local F = ns.Search
