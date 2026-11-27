@@ -1,0 +1,76 @@
+name: Release
+
+# A tag v<version> (the version in GussoMap.toc and GussoMap.lua): tested, packaged, uploaded to
+# CurseForge (WoW Forever) with that version's section of CHANGELOG.md, and put on GitHub as a
+# release. Done: a tag cf/<version> marks it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        id: v
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          TOC=$(sed -n 's/^## Version:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r')
+          CODE=$(sed -n 's/^local VERSION = "\(.*\)"$/\1/p' GussoMap/GussoMap.lua)
+          if [ "$VERSION" != "$TOC" ] || [ "$VERSION" != "$CODE" ]; then
+            echo "::error::Tag $VERSION, GussoMap.toc $TOC, GussoMap.lua $CODE: they must be the same"
+            exit 1
+          fi
+          INTERFACE=$(sed -n 's/^## Interface:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r ' | cut -d, -f1)
+          PROJECT=$(sed -n 's/^## X-Curse-Project-ID:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r ')
+          case "$VERSION" in *alpha*) TYPE=alpha ;; *beta*) TYPE=beta ;; *) TYPE=release ;; esac
+          {
+            echo "version=$VERSION"
+            echo "game=$((INTERFACE / 10000)).$(( (INTERFACE / 100) % 100 )).$((INTERFACE % 100))"
+            echo "project=$PROJECT"
+            echo "type=$TYPE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.1
+          lua5.1 gmap_test/test_map.lua GussoMap
+          lua5.1 gmap_test/test_mods.lua GussoMap
+
+      - name: Package
+        run: |
+          zip -qr -X "GussoMap-${{ steps.v.outputs.version }}.zip" GussoMap
+          awk -v v="${{ steps.v.outputs.version }}" '/^## / { if (on) exit; on = ($2 == v); next } on' CHANGELOG.md > changelog.md
+          if ! grep -q '[^[:space:]]' changelog.md; then
+            echo "::error::No section '## ${{ steps.v.outputs.version }}' in CHANGELOG.md"
+            exit 1
+          fi
+
+      - name: Upload to CurseForge
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          PROJECT: ${{ steps.v.outputs.project }}
+          GAME: ${{ steps.v.outputs.game }}
+          VERSION: ${{ steps.v.outputs.version }}
+          TYPE: ${{ steps.v.outputs.type }}
+          ZIP: GussoMap-${{ steps.v.outputs.version }}.zip
+          CHANGELOG: changelog.md
+        run: python3 .github/upload_curseforge.py
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "GussoMap-${{ steps.v.outputs.version }}.zip" \
+            --title "Gusso Map ${{ steps.v.outputs.version }}" --notes-file changelog.md
+
+      - name: Mark it uploaded
+        run: |
+          git tag "cf/${{ steps.v.outputs.version }}" "$GITHUB_SHA"
+          git push origin "cf/${{ steps.v.outputs.version }}"

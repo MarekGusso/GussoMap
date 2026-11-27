@@ -1,0 +1,5 @@
+<Bindings>
+	<Binding name="GUSSOMAP_TOGGLE" header="GUSSOMAP" category="ADDONS">
+		GussoMap_Toggle()
+	</Binding>
+</Bindings>

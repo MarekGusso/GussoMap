@@ -1,0 +1,2071 @@
+-- Gusso Map 2's files (all of them, as the toc loads them) in the mock client, with a fake Questie,
+-- HandyNotes, quest log, guild and flight master: lua5.1 gmap_test/test_mods.lua <GussoMap dir>
+package.path = "gmap_test/?.lua;" .. package.path
+local M = require("mock")
+local DIR = arg[1] or "GussoMap"
+local pass, fail = 0, 0
+local function check(cond, what)
+  if cond then pass = pass + 1 else fail = fail + 1; print("FAIL: " .. what) end
+end
+local function near(a, b, eps) return a and b and math.abs(a - b) <= (eps or 1e-6) end
+
+---------------------------------------------------------------------------------------------------
+-- the fakes
+---------------------------------------------------------------------------------------------------
+-- Questie: two quest icons in Durotar (one objective, one turn-in of quest 2), its NPCs, quests, zones
+local function icon(name, qid, kind, x, y)
+  local f = CreateFrame("Button", name, UIParent)
+  f:SetSize(16, 16)
+  f.texture = f:CreateTexture()
+  f.texture:SetTexture("Interface\\Questie\\icon_" .. kind)
+  f.glowTexture = f:CreateTexture()
+  f.glowTexture.shown = false
+  f.UiMapID, f.x, f.y = 1411, x, y
+  f.data = { Id = qid, Type = kind, Name = "Icon " .. qid }
+  f.clicks, f.leaves = 0, 0
+  f:SetScript("OnClick", function(self) self.clicks = self.clicks + 1 end)
+  -- (as Questie's: the tooltip hidden, the icons it lit put back, its mark taken off)
+  f:SetScript("OnLeave", function(self)
+    self.leaves = self.leaves + 1
+    GameTooltip:Hide()
+    GameTooltip._Rebuild = nil
+    GameTooltip.ShownAsMapIcon = false
+  end)
+  return f
+end
+local qIcon1 = icon("QuestieFrame1", 1, "monster", 52, 42)
+qIcon1.data.QuestData = { Id = 1 }
+local qIcon2 = icon("QuestieFrame2", 2, "complete", 48, 38)
+local qMini = icon("QuestieFrame3", 1, "monster", 52, 42)
+qMini.miniMapIcon = true
+local tipCalls = 0
+local quietTip = false
+local NPC = {
+  [100] = { name = "Innkeeper Grosk", subName = "Innkeeper", npcFlags = 128, friendlyToFaction = "H", spawns = { [14] = { { 51.5, 41.6 } } }, minLevel = 30, maxLevel = 30, rank = 0 },
+  [101] = { name = "Rare Boar", npcFlags = 0, friendlyToFaction = "", spawns = { [14] = { { 60, 60 } } }, minLevel = 9, maxLevel = 9, rank = 4 },
+  [102] = { name = "Some Alliance Innkeeper", npcFlags = 128, friendlyToFaction = "A", spawns = { [14] = { { 40, 40 } } }, rank = 0 },
+}
+local QUESTS = {
+  [1] = { name = "Quest One", zoneOrSort = 14, questLevel = 5 },
+  [2] = { name = "Quest Two", zoneOrSort = 14, questLevel = 6 },
+  [10] = { name = "Into the Chasm", zoneOrSort = 2437, questLevel = 15 },
+  [11] = { name = "Alliance Only", zoneOrSort = 2437, questLevel = 15, requiredRaces = 1 + 4 + 8 + 64 },
+}
+local modules = {
+  HBDPins = { worldmapPins = { [qIcon1] = { x = 1, y = 2 }, [qIcon2] = { x = 3, y = 4 }, [qMini] = { x = 1, y = 2 } } },
+  -- (as Questie's: it lists the icons given, and those on Blizzard's map by the hovered one: that map
+  -- is closed, none; the hovered one itself only so)
+  MapIconTooltip = { ShowOnTooltip = function(icon, tip, owner, others)
+    tipCalls = tipCalls + 1
+    tip._owner, tip._showOwner = icon, owner
+    tip:SetOwner(owner or icon)
+    if not quietTip then
+      for _, o in ipairs(others or {}) do tip:AddLine("Questie: " .. o.data.Name) end
+    end
+    -- (its mark: a map icon's tooltip, until the icon's OnLeave; and how to show it again on Shift)
+    tip._Rebuild = function() end
+    tip.ShownAsMapIcon = true
+    tip:Show()
+  end },
+  QuestieFrame = { ResetHoverHighlights = function(icon) icon.unlit = (icon.unlit or 0) + 1 end },
+  QuestieMap = { questIdFrames = { [1] = { QuestieFrame1 = "QuestieFrame1", QuestieFrame3 = "QuestieFrame3" }, [2] = { QuestieFrame2 = "QuestieFrame2" } } },
+  QuestieDB = {
+    NPCPointers = { [100] = true, [101] = true, [102] = true },
+    QuestPointers = { [1] = true, [2] = true, [10] = true, [11] = true },
+    npcFlags = { INNKEEPER = 128, VENDOR = 1, REPAIR = 4096, BANKER = 256, AUCTIONEER = 2048, STABLEMASTER = 8192, TRAINER = 16 },
+    QueryNPCSingle = function(id, key) return NPC[id] and NPC[id][key] end,
+    QueryQuestSingle = function(id, key) return QUESTS[id] and QUESTS[id][key] end,
+    QueryObjectSingle = function() end,
+  },
+  ZoneDB = {
+    instanceIdToAreaId = { [389] = 2437 },
+    GetUiMapIdByAreaId = function(self, area) return (area == 14 and 1411) or (area == 1637 and 1454) or nil end,
+    GetDungeons = function() return { [2437] = { "Ragefire Chasm" } } end,
+  },
+}
+QuestieLoader = { ImportModule = function(self, name) return modules[name] or error("no module " .. name) end }
+
+-- HandyNotes: one plugin, one treasure in Durotar
+local hnEnter, hnLeave = 0, 0
+local handler = {
+  GetNodes2 = function(self, uiMapID)
+    local done = false
+    return function()
+      if done or uiMapID ~= 1411 then return end
+      done = true
+      return 55004500, 1411, "Interface\\Icons\\INV_Box_01", 1, 1
+    end, nil, nil
+  end,
+  OnEnter = function(frame, uiMapID, coord) hnEnter = hnEnter + 1; GameTooltip:SetOwner(frame); GameTooltip:AddLine("Treasure"); GameTooltip:Show() end,
+  OnLeave = function() hnLeave = hnLeave + 1; GameTooltip:Hide() end,
+}
+local HN = { plugins = { Treasures = handler }, db = { profile = { enabledPlugins = { Treasures = true }, icon_scale = 1, icon_alpha = 1 } } }
+function HN:UpdateWorldMapPlugin() end
+
+-- GatherMate2: two copper veins side by side and a peacebloom in Durotar; mining shown, herbs not
+do
+local function gmLoc(x, y) return math.floor(x * 10000 + 0.5) * 1000000 + math.floor(y * 10000 + 0.5) * 100 end
+local GM = {
+  db_types = { "Herb Gathering", "Mining", "Fishing", "Treasure" },
+  db = { profile = { showWorldMap = true, scale = 1, alpha = 0.9,
+    trackColors = { ["Herb Gathering"] = { Red = 0, Green = 1, Blue = 0, Alpha = 1 }, Mining = { Red = 1, Green = 0, Blue = 0, Alpha = 1 } } } },
+  nodeTextures = { ["Herb Gathering"] = { [401] = "Interface\\AddOns\\GatherMate2\\Artwork\\Herb\\peacebloom" },
+    Mining = { [201] = "Interface\\AddOns\\GatherMate2\\Artwork\\Mining\\copper", [202] = "Interface\\AddOns\\GatherMate2\\Artwork\\Mining\\tin" } },
+  nodeIDReplacementMap = { [299] = 202 },
+  phasing = {},
+  nodes = { ["Herb Gathering"] = { [1411] = { [gmLoc(0.20, 0.85)] = 401 } },
+    Mining = { [1411] = { [gmLoc(0.30, 0.70)] = 201, [gmLoc(0.3005, 0.7005)] = 201 } } },
+  names = { ["Herb Gathering"] = { [401] = "Peacebloom" }, Mining = { [201] = "Copper Vein", [202] = "Tin Vein" } },
+  shown = { ["Herb Gathering"] = false, Mining = true },
+  Visible = {},
+}
+function GM:GetNodesForZone(zone, kind) return pairs(self.nodes[kind] and self.nodes[kind][zone] or {}) end
+function GM:DecodeLoc(id) return math.floor(id / 1000000) / 10000, math.floor(id % 1000000 / 100) / 10000 end
+function GM:GetNameForNode(kind, id) return self.names[kind] and self.names[kind][id] end
+function GM:AddNode(zone, x, y, kind, id)
+  self.nodes[kind][zone] = self.nodes[kind][zone] or {}
+  self.nodes[kind][zone][gmLoc(x, y)] = id
+end
+local GMDisplay = { updates = 0 }
+function GMDisplay:UpdateVisibility() for k, v in pairs(GM.shown) do GM.Visible[k] = v end end
+function GMDisplay:UpdateMaps() self.updates = self.updates + 1 end
+function GM:GetModule(name) return name == "Display" and GMDisplay or nil end
+LibStub = function(name, silent)
+  if name == "AceAddon-3.0" then
+    return { GetAddon = function(_, n) return (n == "HandyNotes" and HN) or (n == "GatherMate2" and GM) or nil end }
+  end
+end
+M.GM, M.GMDisplay = GM, GMDisplay
+end
+-- your bags and bank: the books in them
+M.bags, M.bank = {}, {}
+C_Item = { GetItemCount = function(id, bank) return (M.bags[id] or 0) + (bank and M.bank[id] or 0) end }
+
+-- the quest log: Durotar, two quests (the second done)
+M.log = { { title = "Durotar", isHeader = true }, { title = "Quest One", level = 5, questID = 1 }, { title = "Quest Two", level = 6, questID = 2 } }
+M.complete = { [2] = true }
+M.watched, M.selected, M.abandoned, M.pushed = {}, nil, nil, nil
+C_QuestLog = {
+  GetNumQuestLogEntries = function() return #M.log, 2 end,
+  GetInfo = function(i) return M.log[i] end,
+  IsComplete = function(id) return M.complete[id] or false end,
+  IsFailed = function() return false end,
+  GetQuestObjectives = function(id)
+    if id == 1 then return { { text = "Boars slain: 3/8", finished = false, type = "monster", numFulfilled = 3, numRequired = 8 },
+      { text = "Done thing", finished = true, type = "monster" },
+      { text = "Silk Cloth: 3/10", finished = false, type = "item", numFulfilled = 3, numRequired = 10 },
+      { text = "Bound Thing: 0/1", finished = false, type = "item", numFulfilled = 0, numRequired = 1 } } end
+    return {}
+  end,
+  GetLogIndexForQuestID = function(id)
+    for i, e in ipairs(M.log) do if e.questID == id then return i end end
+  end,
+  IsQuestFlaggedCompleted = function(id) return M.doneQuests and M.doneQuests[id] or false end,
+  GetQuestWatchType = function(id) return M.watched[id] end,
+  AddQuestWatch = function(id) M.watched[id] = 0 end,
+  RemoveQuestWatch = function(id) M.watched[id] = nil end,
+  GetSelectedQuest = function() return M.selected end,
+  SetSelectedQuest = function(id) M.selected = id end,
+  SetAbandonQuest = function() M.toAbandon = M.selected end,
+  GetAbandonQuestItems = function() return { 5000 } end,
+  AbandonQuest = function() M.abandoned = M.toAbandon end,
+  IsPushableQuest = function() return true end,
+  -- the quests on a map, where the game puts them: Durotar's (the third in Orgrimmar, which lists it
+  -- too, at the same place; and one of its own)
+  GetQuestsOnMap = function(m) return M.onMap[m] or {} end,
+}
+M.onMap = {
+  [1411] = { { questID = 1, x = 0.52, y = 0.42 }, { questID = 2, x = 0.48, y = 0.38 },
+    { questID = 3, x = (0.342 - 0.33) / 0.04, y = (0.4555 - 0.45) / 0.13 } },
+  [1454] = { { questID = 3, x = 0.5, y = 0.5 }, { questID = 4, x = 0.2, y = 0.2 } },
+}
+-- the game's frame for a quest's area on a map (Blizzard's QuestBlobPin): what it's told to draw
+local realCreateFrame = CreateFrame
+function CreateFrame(kind, name, parent, template)
+  local f = realCreateFrame(kind, name, parent, template)
+  if kind == "QuestPOIFrame" and not M.noPOI then
+    f.blobs, f.draws = {}, 0
+    function f:SetMapID(m) self.map = m end
+    function f:DrawNone() self.blobs, self.nones = {}, (self.nones or 0) + 1 end
+    function f:DrawBlob(id, on)
+      assert(type(id) == "number", "DrawBlob: a quest's ID")
+      self.blobs[id] = on and true or nil
+      self.draws = self.draws + 1
+      if on then self.drawnFor = M.poiComputed end
+    end
+    function f:SetFillTexture(t) self.fill = t end
+    function f:SetBorderTexture(t) self.border = t end
+    function f:SetFillAlpha(a) self.fillA = a end
+    function f:SetBorderAlpha(a) self.borderA = a end
+    function f:SetBorderScalar(s) self.scalar = s end
+    -- (the quest of the area drawn under a point on its map, the topmost: here the lowest ID; and how
+    -- many objectives it names for it)
+    function f:UpdateMouseOverTooltip(x, y)
+      self.tests = (self.tests or 0) + 1
+      if self.broken or M.poiDead then return nil end   -- (a frame drawn wrong: it answers nothing)
+      -- (only on the map the game's quest POIs are worked out for, drawn since they were)
+      if M.poiComputed ~= self.map or self.drawnFor ~= self.map then return nil end
+      local best
+      for id in pairs(self.blobs) do
+        local r = M.blobRects[self.map] and M.blobRects[self.map][id]
+        if r and x >= r[1] and x <= r[3] and y >= r[2] and y <= r[4] and (not best or id < best) then best = id end
+      end
+      self.named = best and M.poiIndex[best]
+      if best then return best, M.poiIndex[best] and #M.poiIndex[best] or 0 end
+    end
+    function f:GetTooltipIndex(i) return self.named and self.named[i] end
+  end
+  return f
+end
+M.blobRects = {
+  [1411] = { [1] = { 0.40, 0.30, 0.65, 0.55 }, [3] = { 0.25, 0.0, 0.35, 0.10 }, [5] = { 0.50, 0.38, 0.70, 0.60 } },
+  [1454] = { [4] = { 0.1, 0.1, 0.3, 0.3 } },
+}
+M.poiIndex = {}
+-- the game's quest POIs: worked out for one map at a time, the one Blizzard's quest log tells it (where
+-- you are; its map's, open), as QuestMapUpdateAllQuests works them out after; the quest under a point
+-- found only on a frame of that map (above). (Told, it may say they changed at once; or Blizzard's quest
+-- log, told so, tell it back at once)
+M.poiMap, M.poiComputed, M.poiSets = 1411, 1411, 0
+C_QuestLog.GetMapForQuestPOIs = function() return M.poiMap end
+C_QuestLog.SetMapForQuestPOIs = function(m)
+  assert(type(m) == "number", "SetMapForQuestPOIs: a map's ID")
+  M.poiSets = M.poiSets + 1
+  M.poiMap = m
+  if M.poiEcho then M.fire("QUEST_POI_UPDATE") end
+  if M.poiRevert then M.poiMap, M.poiComputed = M.poiRevert, M.poiRevert end
+end
+function QuestMapUpdateAllQuests()
+  if M.poiLag then C_Timer.After(0.01, function() M.poiComputed = M.poiMap end) else M.poiComputed = M.poiMap end
+  return 0
+end
+function QuestPOIUpdateIcons() M.poiIcons = (M.poiIcons or 0) + 1 end
+-- the quest log's objectives, as the game's older functions give them (by the log's index)
+M.boards = { [1] = { { "Boars slain: 3/8", false }, { "Done thing", true } }, [5] = { { "Thick Yeti Fur: 1/10", false } } }
+local function boards(i) local e = M.log[i] return e and e.questID and M.boards[e.questID] end
+function GetNumQuestLeaderBoards(i) local b = boards(i) return b and #b or 0 end
+function GetQuestLogLeaderBoard(k, i) local b = boards(i) b = b and b[k] if b then return b[1], "monster", b[2] end end
+function GetQuestPOILeaderBoard(k, i) local b = boards(i) b = b and b[k] if b then return b[1] .. " (here)", "monster", b[2] end end
+C_QuestLog.GetTitleForQuestID = function(id)
+  for _, e in ipairs(M.log) do if e.questID == id then return e.title end end
+end
+function GetQuestLogQuestText(i)
+  if M.log[i] and M.log[i].questID == 1 then return "Kill the boars of Durotar, and bring silk.", "Slay 8 boars and bring 10 Silk Cloth." end
+end
+function GetQuestLogRewardXP() return 450 end
+function GetQuestLogRewardMoney() return 1250 end
+function GetNumQuestLogRewards(id) return id == 1 and 1 or 0 end
+function GetQuestLogRewardInfo(i, id) return "Boar Hide Belt", 133000, 1, 2, true, 7000 end
+function GetNumQuestLogChoices(id) return id == 1 and 2 or 0 end
+function GetQuestLogChoiceInfo(i, id) return i == 1 and "Sword" or "Shield", 133001, 1, 2, true, 7000 + i end
+function GetCoinTextureString(m) return m .. " copper" end
+function QuestLogPushQuest(i) M.pushed = i end
+function GetQuestLink(id) return "|Hquest:" .. id .. "|h[Quest " .. id .. "]|h" end
+M.linked, M.chatOpen, M.opened = {}, false, {}
+function ChatEdit_InsertLink(l)
+  if not M.chatOpen then return false end
+  M.linked[#M.linked + 1] = l
+  return true
+end
+function ChatFrame_OpenChat(text) M.opened[#M.opened + 1] = text end
+M.errorsShown = {}
+UIErrorsFrame = { AddMessage = function(_, text) M.errorsShown[#M.errorsShown + 1] = text end }
+function GetQuestUiMapID() return nil end
+-- items: Silk Cloth (not bound), a bound quest item, an item an abandon takes
+local ITEMS = { [4306] = { "Silk Cloth", 1, 0 }, [4307] = { "Bound Thing", 1, 4 }, [5000] = { "Quest Satchel", 1, 4 } }
+function GetItemInfo(id)
+  local it = ITEMS[id]
+  if not it then return end
+  return it[1], "|Hitem:" .. id .. "|h[" .. it[1] .. "]|h", it[2], 1, 1, "", "", 20, "", 0, 0, 0, 0, it[3]
+end
+function GetItemInfoInstant(name) for id, it in pairs(ITEMS) do if it[1] == name then return id end end end
+ITEM_QUALITY_COLORS = { [1] = { hex = "|cffffffff" }, [2] = { hex = "|cff1eff00" } }
+LibQuestieDB = {
+  Quest = { Get = function(id, key)
+    if key == "objectives" and id == 1 then return { nil, nil, { { 4306 }, { 4307 } } } end
+    if key == "finishedBy" and id == 2 then return { { 300 } } end
+    return QUESTS[id] and QUESTS[id][key]
+  end },
+  Npc = { Get = function(id, key)
+    if id == 300 then return ({ name = "Gornek", zoneID = 1637 })[key] end
+    return NPC[id] and NPC[id][key]
+  end },
+  Object = { Get = function() end },
+}
+-- the library books: Ka-Boom! in Durotar (two spawns a hair apart: one), the Lessons of Ta'zo in
+-- Orgrimmar; and their librarians
+do
+  local BQ = {
+    [84399] = { name = "Ka-Boom!", questLevel = 60, startedBy = { { 7825 }, { 463214 } }, finishedBy = { { 5497, 7825 } },
+      objectives = { nil, nil, { { 228136 } } } },
+    [79094] = { name = "The Lessons of Ta'zo", questLevel = 20, startedBy = { { 211022 }, { 405149 } }, finishedBy = { { 211022, 211033 } },
+      objectives = { nil, nil, { { 207972 } } } },
+  }
+  local BO = {
+    [463214] = { name = "Book", spawns = { [14] = { { 40, 62 }, { 40.2, 62.1 } } } },
+    [405149] = { name = "Mural of Ta'zo", spawns = { [1637] = { { 38.7, 78.4 } } } },
+  }
+  local BN = {
+    [7825] = { name = "Oran Snakewrithe", friendlyToFaction = "H", spawns = { [1637] = { { 50, 50 } } } },
+    [5497] = { name = "Jennea Cannon", friendlyToFaction = "A", spawns = { [1519] = { { 49, 85 } } } },
+    [211022] = { name = "Owen Thadd", friendlyToFaction = "H", spawns = { [1637] = { { 40, 40 } } } },
+    [211033] = { name = "Garion Wendell", friendlyToFaction = "A", spawns = { [1519] = { { 48, 86 } } } },
+  }
+  local q, n, o = LibQuestieDB.Quest.Get, LibQuestieDB.Npc.Get, LibQuestieDB.Object.Get
+  LibQuestieDB.Quest.Get = function(id, key) if BQ[id] then return BQ[id][key] end return q(id, key) end
+  LibQuestieDB.Npc.Get = function(id, key) if BN[id] then return BN[id][key] end return n(id, key) end
+  LibQuestieDB.Object.Get = function(id, key) if BO[id] then return BO[id][key] end return o(id, key) end
+end
+
+-- the guild, a friend, addon messages
+M.sent = {}
+function IsInGuild() return true end
+function IsInInstance() return M.instance or false, M.instanceKind end
+function GetInstanceInfo() return "Instance", M.instanceKind or "none", 1, "Normal", 5, 0, false, M.instanceID end
+function GetNumGuildMembers() return 2 end
+function GetGuildRosterInfo(i)
+  if i == 1 then return "Gusso-Firstborn", "", 0, 54, "Paladin", "Durotar", "", "", true, 0, "PALADIN" end
+  if i == 2 then return "Grunt-Firstborn", "", 0, 40, "Warrior", "The Barrens", "", "", true, 0, "WARRIOR" end
+end
+C_GuildInfo = { GuildRoster = function() end }
+C_FriendList = { GetNumFriends = function() return 0 end, ShowFriends = function() end }
+C_ChatInfo = { RegisterAddonMessagePrefix = function(p) M.prefix = p end,
+  SendAddonMessage = function(prefix, text, channel, target) M.sent[#M.sent + 1] = { prefix, text, channel, target } end }
+
+-- a flight master: you're at Orgrimmar, Crossroads learned too
+M.taxi = { { "Orgrimmar, Durotar", "CURRENT" }, { "Crossroads, The Barrens", "REACHABLE" }, { "Light's Hope Chapel, Eastern Plaguelands", "DISTANT" } }
+function NumTaxiNodes() return #M.taxi end
+function TaxiNodeName(i) return M.taxi[i][1] end
+function TaxiNodeGetType(i) return M.taxi[i][2] end
+function GetNumRoutes() return 1 end
+M.onTaxi = false
+function UnitOnTaxi() return M.onTaxi end
+function TakeTaxiNode(i) M.took = i end
+
+---------------------------------------------------------------------------------------------------
+-- load as the toc does
+---------------------------------------------------------------------------------------------------
+local files = {}
+for line in io.lines(DIR .. "/GussoMap.toc") do
+  line = line:gsub("\r", "")
+  if line ~= "" and not line:match("^##") then files[#files + 1] = DIR .. "/" .. line:gsub("\\", "/") end
+end
+check(#files == 18, "the toc lists 18 files (" .. #files .. ")")
+local ns = M.load(files, "GussoMap")
+check(ns.MapPlaces and ns.MapFlights and ns.MapDungeonMaps and ns.MapMinimap and ns.SEED, "OpenMap's data and the seed load")
+-- (someone who has played with it: the flight masters this character learned)
+GussoMapDB = { flightsKnown = { ["Gusso-Firstborn"] = { ["Orgrimmar, Durotar"] = true, ["Bloodvenom Post, Felwood"] = true } } }
+M.fire("ADDON_LOADED", "GussoMap")
+M.fire("PLAYER_LOGIN")
+local DB = GussoMapDB
+check(DB.questie == true and DB.dungeons == true and DB.flight == true and DB.share == true and DB.routes == false and DB.tfVendor == false,
+  "the defaults")
+check(DB.flightTimes and DB.flightTimes["Bloodvenom Post, Felwood|Orgrimmar, Durotar"] == 258, "the measured flight times to start with")
+local known = DB.flightsKnown and DB.flightsKnown["Gusso-Firstborn"]
+check(known and known["Bloodvenom Post, Felwood"], "this character's learned flight masters, as they were")
+check(M.prefix == "OpenMapLoc", "OpenMap's message prefix registered")
+
+GussoMap_Toggle()
+local f = GussoMapFrame
+check(f:IsShown(), "the map opens")
+M.tick(0.02, 120)
+check(#M.errors == 0, "no errors after opening (" .. #M.errors .. ")")
+local view
+for _, fr in ipairs(M.frames) do
+  if fr.kind == "ScrollFrame" and fr.child and fr.child.w == 1002 then view = fr end
+end
+local Marks = ns.Marks
+local function setAt(key) return Marks.sets[key] end
+local function active(key) return #setAt(key).active end
+
+---------------------------------------------------------------------------------------------------
+-- Questie, HandyNotes
+---------------------------------------------------------------------------------------------------
+check(#setAt("questie").items == 2, "Questie's two world map icons (not its minimap one): " .. #setAt("questie").items)
+check(active("questie") == 2, "both drawn in Durotar's view")
+local q1
+for _, it in ipairs(setAt("questie").items) do if it.icon == qIcon1 then q1 = it end end
+M.at(view, q1.px, q1.py)
+M.tick(0.05, 3)
+check(tipCalls > 0 and GameTooltip.shown and GameTooltip.lines[1] == "Questie: Icon 1", "Questie's own tooltip over its icon (it alone there)")
+local q2
+for _, it in ipairs(setAt("questie").items) do if it.icon == qIcon2 then q2 = it end end
+M.at(view, q2.px, q2.py)
+M.tick(0.05, 3)
+check(GameTooltip.shown and GameTooltip.lines[1] == "Questie: Icon 2", "and over the other one")
+-- Questie's tooltip with nothing in it: the quest's name, and who gives it
+quietTip = true
+M.at(view, 5, 5)
+M.tick(0.05, 3)
+M.at(view, q1.px, q1.py)
+M.tick(0.05, 3)
+check(GameTooltip.shown and GameTooltip.lines[1] == "Quest One" and GameTooltip.lines[2] == "Icon 1",
+  "Questie's tooltip empty: the quest's name, who gives it (" .. tostring(GameTooltip.lines[1]) .. ")")
+quietTip = false
+do
+local function shiftClickAtCursor()
+  M.shift = true
+  view.scripts.OnMouseDown(view, "LeftButton")
+  view.scripts.OnMouseUp(view, "LeftButton")
+  M.shift = false
+end
+shiftClickAtCursor()
+check(M.watched[1] ~= nil and qIcon1.clicks == 0, "Shift+click on a quest's icon (in your log): tracked")
+shiftClickAtCursor()
+check(M.watched[1] == nil and qIcon1.clicks == 0, "Shift+click again: not tracked any more")
+M.chatOpen = true
+shiftClickAtCursor()
+M.chatOpen = false
+check(M.watched[1] == nil and M.linked[#M.linked] and M.linked[#M.linked]:find("quest:1", 1, true), "the chat line open: its link in it instead")
+qIcon1.data.QuestData = nil
+qIcon1.data.Id, qIcon1.data.Type = 99, "available"
+shiftClickAtCursor()
+check(qIcon1.clicks == 1 and M.watched[99] == nil, "Shift+click on a quest you can't pick up yet: Questie's own click (hide it)")
+qIcon1.data.QuestData = { Id = 1 }
+qIcon1.data.Id, qIcon1.data.Type = 1, "monster"
+end
+check(#setAt("handynotes").items == 1 and active("handynotes") == 1, "HandyNotes' treasure on the map")
+local hn = setAt("handynotes").items[1]
+M.at(view, hn.px, hn.py)
+M.tick(0.05, 3)
+check(hnEnter == 1 and GameTooltip.lines[1] == "Treasure", "the plugin's own tooltip, on a frame where its icon is")
+M.at(view, 5, 5)
+M.tick(0.05, 3)
+check(hnLeave == 1, "and its leave")
+
+-- GatherMate2: the kinds it shows on Blizzard's map (mining here, herbs not), its icons, size and alpha
+do
+  local GM, GMDisplay = M.GM, M.GMDisplay
+  local gs = setAt("gathermate")
+  check(#gs.items == 2 and active("gathermate") == 2, "GatherMate2's two copper veins on the map, the herb it hides not (" .. #gs.items .. ")")
+  local vein = gs.items[1]
+  check(vein.tex:find("copper", 1, true) and vein.size == 12 and near(vein.a, 0.9), "its own icon, size and alpha")
+  M.at(view, vein.px, vein.py)
+  M.tick(0.05, 3)
+  check(GameTooltip.shown and GameTooltip.lines[1] == "Copper Vein (2)", "pointed at: what's there, as one line for the two (" .. tostring(GameTooltip.lines[1]) .. ")")
+  M.at(view, 5, 5)
+  M.tick(0.05, 3)
+  -- (herbs shown too now: its own maps redrawn, and so this one)
+  GM.shown["Herb Gathering"] = true
+  GMDisplay:UpdateMaps()
+  M.tick(0.5, 2)
+  check(#gs.items == 3, "herbs shown in GatherMate2 too: the peacebloom as well")
+  -- (a node found)
+  GM:AddNode(1411, 0.33, 0.75, "Mining", 299)
+  M.tick(0.5, 2)
+  local tin
+  for _, it in ipairs(gs.items) do if it.name == "Tin Vein" then tin = it end end
+  check(#gs.items == 4 and tin and tin.tex:find("tin", 1, true), "a node it finds: on the map too, its id as GatherMate2 replaces it")
+  -- (its world map off: none)
+  GM.db.profile.showWorldMap = false
+  GMDisplay:UpdateMaps()
+  M.tick(0.5, 2)
+  check(#gs.items == 0, "GatherMate2's world map icons off: none here either")
+  GM.db.profile.showWorldMap = true
+  GMDisplay:UpdateMaps()
+  M.tick(0.5, 2)
+  check(#gs.items == 4, "and back")
+  GussoMapAPI.Set("gathermate", false)
+  check(#gs.items == 0, "the setting off: gone")
+  GussoMapAPI.Set("gathermate", true)
+  M.tick(0.5, 2)
+  check(#gs.items == 4, "on again: back")
+end
+
+-- the library books, from Questie's database: still to find bright; the arrow to one by a click
+do
+  local bs = setAt("books")
+  check(#bs.items == 2 and active("books") == 2, "the two books on the map, two spawns a hair apart as one (" .. #bs.items .. ")")
+  local kaboom, tazo
+  for _, it in ipairs(bs.items) do
+    if it.book.quest == 84399 then kaboom = it elseif it.book.quest == 79094 then tazo = it end
+  end
+  check(kaboom and tazo and kaboom.place.m == 1411 and near(kaboom.place.x, 0.40) and tazo.place.m == 1454,
+    "each where its object is: Durotar, Orgrimmar")
+  check(kaboom.state == "need" and not kaboom.desat and kaboom.a == 1, "one still to find: bright")
+  M.at(view, kaboom.px, kaboom.py)
+  M.tick(0.05, 3)
+  local tl = table.concat(GameTooltip.lines, "\n")
+  check(GameTooltip.lines[1] == "Ka-Boom!" and tl:find("Library book, level 60", 1, true) and tl:find("Durotar  40.0, 62.0", 1, true)
+    and tl:find("Still to find", 1, true) and tl:find("Librarian: Oran Snakewrithe, Orgrimmar", 1, true)
+    and tl:find("Click: the arrow to it", 1, true), "pointed at: the book, where, and your side's librarian\n" .. tl)
+  M.waypoint, M.tracked = nil, false
+  view.scripts.OnMouseDown(view, "LeftButton")
+  view.scripts.OnMouseUp(view, "LeftButton")
+  check(M.waypoint and M.waypoint.uiMapID == 1411 and near(M.waypoint.position.x, 0.40) and near(M.waypoint.position.y, 0.62) and M.tracked,
+    "clicked: the game's waypoint on it, with the arrow")
+  M.tick(0.1, 2)
+  view.scripts.OnMouseDown(view, "LeftButton")
+  view.scripts.OnMouseUp(view, "LeftButton")
+  check(M.waypoint == nil, "clicked again: the arrow off")
+  M.at(view, 5, 5)
+  M.tick(0.05, 3)
+  -- (one in your bags, one taken in: dim)
+  M.bags[207972] = 1
+  M.doneQuests = { [84399] = true }
+  M.tick(1.1, 3)
+  for _, it in ipairs(bs.items) do
+    if it.book.quest == 84399 then kaboom = it elseif it.book.quest == 79094 then tazo = it end
+  end
+  check(kaboom.state == "done" and kaboom.desat and kaboom.a < 1 and tazo.state == "bags" and tazo.desat, "one taken in, one in your bags: both dim")
+  M.at(view, kaboom.px, kaboom.py)
+  M.tick(0.05, 3)
+  tl = table.concat(GameTooltip.lines, "\n")
+  check(tl:find("Taken to the librarian already", 1, true) and not tl:find("Librarian:", 1, true), "its tooltip says it's done")
+  M.at(view, 5, 5)
+  M.tick(0.05, 3)
+  M.bags[207972], M.bank[207972] = nil, 1
+  M.tick(2.1, 2)
+  for _, it in ipairs(bs.items) do if it.book.quest == 79094 then tazo = it end end
+  check(tazo.state == "bank", "in the bank: so")
+  M.bank[207972], M.doneQuests = nil, nil
+  M.tick(2.1, 2)
+  GussoMapAPI.Set("books", false)
+  check(#bs.items == 0, "the setting off: gone")
+  GussoMapAPI.Set("books", true)
+  check(#bs.items == 2, "on again: back")
+end
+GussoMapAPI.Set("questie", false)
+check(#setAt("questie").items == 0, "Questie off: its icons gone")
+GussoMapAPI.Set("questie", true)
+M.tick(0.5, 4)
+check(#setAt("questie").items == 2, "and back")
+
+---------------------------------------------------------------------------------------------------
+-- dungeons
+---------------------------------------------------------------------------------------------------
+local dsets = setAt("dungeons")
+check(#dsets.items > 15, "dungeon entrances placed: " .. #dsets.items)
+local rfc, dm
+for _, it in ipairs(dsets.items) do
+  if it.list[1][2] == "Ragefire Chasm" then rfc = it end
+  if it.list[1][2] == "Dire Maul - East" then dm = it end
+end
+check(rfc and rfc.label == "13-18" and rfc.atlas == "dungeon", "Ragefire Chasm: its levels under it")
+check(rfc and rfc.under.g < 0.6 and rfc.under.r < 0.6, "in grey-green: far below a 54")
+check(dm and #dm.list == 3, "Dire Maul: one entrance, three wings")
+local D = ns.Dungeon
+dsets.click(dsets, rfc)
+check(D.frame and D.frame:IsShown() and ns.Map.away, "a click: the dungeon's map, over the world")
+local tiles = 0
+for _, t in ipairs(D.tiles) do if t.file and t.shown then tiles = tiles + 1 end end
+check(tiles == 12, "its floor's 12 tiles (" .. tiles .. ")")
+check(active("questie") == 0, "the world's icons hidden under it")
+local rowsText = {}
+for _, r in ipairs(D.rows) do if r.shown then rowsText[#rowsText + 1] = r.text.text end end
+local joined = table.concat(rowsText, "\n")
+check(D.title.text == "Ragefire Chasm" and D.tabs.bosses.text.text == "Bosses" and D.inside == nil, "its card: name, bosses (from outside: no kills)")
+check(joined:find("Taragaman", 1, true) and joined:find("DungeonJournal", 1, true), "Ragefire's bosses listed (drops: DungeonJournal)")
+D.tabs.quests.scripts.OnClick(D.tabs.quests)
+M.tick(0.02, 5)
+rowsText = {}
+for _, r in ipairs(D.rows) do if r.shown then rowsText[#rowsText + 1] = r.text.text end end
+joined = table.concat(rowsText, "\n")
+check(joined:find("Into the Chasm", 1, true), "Questie's quests in it")
+check(not joined:find("Alliance Only", 1, true), "not the other faction's")
+D.frame.scripts.OnMouseUp(D.frame, "RightButton")
+check(not D.frame:IsShown() and not ns.Map.away and active("questie") == 2, "right-click: back to the world, its icons again")
+dsets.click(dsets, dm)
+local menuRows = 0
+for _, fr in ipairs(M.frames) do
+  if fr.kind == "Button" and fr.fn and fr.text and fr.text.text and fr.text.text:find("Dire Maul") and fr.shown then
+    menuRows = menuRows + 1
+    if fr.text.text:find("North") then fr.scripts.OnClick(fr) end
+  end
+end
+check(menuRows == 3, "three wings, a menu (" .. menuRows .. ")")
+check(D.frame:IsShown() and D.floors and D.floors[D.floorIdx].name == "Gordok Commons", "North: on its own floor (" .. tostring(D.floors and D.floors[D.floorIdx].name) .. ")")
+D.turn(1)
+check(D.floorIdx ~= nil and #M.errors == 0, "the floors turn")
+f:Hide()
+check(not D.frame:IsShown() and not ns.Map.away, "closing the map closes the dungeon")
+GussoMap_Toggle()
+M.tick(0.02, 10)
+
+---------------------------------------------------------------------------------------------------
+-- flight masters
+---------------------------------------------------------------------------------------------------
+local fsets = setAt("flights")
+local org, xr, ratchet
+for _, it in ipairs(fsets.items) do
+  local n = ns.MapFlights.nodes[it.node]
+  if n[1] == "Orgrimmar, Durotar" then org = it end
+  if n[1] == "Crossroads, The Barrens" then xr = it end
+  if n[1] == "Ratchet, The Barrens" then ratchet = it end
+end
+local horde = true
+for _, it in ipairs(fsets.items) do
+  if bit.band(ns.MapFlights.nodes[it.node][5], 2) == 0 then horde = false end
+end
+check(org and xr and horde, "the Horde's flight masters only")
+check(org and not org.desat and org.size == 20, "a learned one in colour")
+fsets.click(fsets, org)
+check(ns.Places.Flights.sel == org.node and #setAt("flightSel").items == 1, "first click: picked")
+fsets.click(fsets, xr)
+local P = ns.Places
+check(P.Flights.to == xr.node, "second: the route")
+local lines = 0
+for _, l in ipairs(M.lines) do if l.shown then lines = lines + 1 end end
+check(lines > 4, "drawn along the flight path (" .. lines .. " lines)")
+local cap = P.Flights.cap
+check(cap and cap.shown and cap.text:find("Orgrimmar > Crossroads", 1, true), "its caption: " .. tostring(cap and cap.text))
+local measured = DB.flightTimes["Orgrimmar, Durotar|Crossroads, The Barrens"]
+check(measured and cap.text:find(("%d:%02d"):format(math.floor(measured / 60), measured % 60), 1, true) and not cap.text:find("about", 1, true),
+  "your own measured time: " .. tostring(measured))
+local thick0 = M.lines[1].thick
+view.scripts.OnMouseWheel(view, -1)
+M.tick(0.02, 40)
+check(M.lines[1].thick > thick0, "the lines stay as thick on the screen, zoomed out")
+fsets.click(fsets, xr)
+check(P.Flights.to == nil and P.Flights.sel == xr.node, "a click on another: picked anew")
+fsets.click(fsets, xr)
+check(P.Flights.sel == nil, "again: none")
+-- a flight master's map learns; a flight is timed
+M.fire("TAXIMAP_OPENED")
+check(known["Crossroads, The Barrens"] and not known["Light's Hope Chapel, Eastern Plaguelands"], "learned ones from the flight master's map (not ones only flown over)")
+TakeTaxiNode(2)
+M.onTaxi = true
+M.tick(0.5, 4)
+M.tick(10, 9)
+M.onTaxi = false
+M.tick(0.5, 3)
+local t = DB.flightTimes["Orgrimmar, Durotar|Crossroads, The Barrens"]
+check(t and t >= 90 and t <= 95, "your flight timed: " .. tostring(t))
+
+---------------------------------------------------------------------------------------------------
+-- boats and zeppelins
+---------------------------------------------------------------------------------------------------
+local zsets = setAt("zeppelins")
+check(#zsets.items >= 4 and #setAt("boats").items >= 10, "docks: " .. #zsets.items .. " zeppelins, " .. #setAt("boats").items .. " boats")
+local zep
+for _, it in ipairs(zsets.items) do if it.to then zep = it end end
+zsets.click(zsets, zep)
+M.tick(0.02, 40)
+local cx = view.hs + (view:GetWidth()) / (2 * view.child.scale)
+check(near(cx, zep.to[1], 0.5), "a click on a zeppelin: the other end")
+GussoMapAPI.Set("routes", true)
+local sail = 0
+for _, l in ipairs(M.lines) do if l.shown then sail = sail + 1 end end
+check(sail > 20, "their routes drawn (" .. sail .. " lines)")
+GussoMapAPI.Set("routes", false)
+
+---------------------------------------------------------------------------------------------------
+-- townsfolk
+---------------------------------------------------------------------------------------------------
+GussoMapAPI.Set("tfInnkeeper", true)
+GussoMapAPI.Set("tfRare", true)
+M.tick(0.02, 5)
+check(#setAt("tfInnkeeper").items == 1, "innkeepers: yours only (" .. #setAt("tfInnkeeper").items .. ")")
+check(#setAt("tfRare").items == 1, "rare mobs (" .. #setAt("tfRare").items .. ")")
+check(#setAt("tfVendor").items == 0 and not setAt("tfVendor").on, "kinds left off: nothing")
+
+---------------------------------------------------------------------------------------------------
+-- the quest list
+---------------------------------------------------------------------------------------------------
+check(ns.UI.panel and ns.UI.panel:IsShown(), "the quest list beside the map")
+C_SuperTrack.SetSuperTrackedQuestID = function(id) M.stQuest = id end
+C_SuperTrack.GetSuperTrackedQuestID = function() return M.stQuest end
+function GameTooltip:SetItemByID(id) self.lines[#self.lines + 1] = "item:" .. id end
+function GameTooltip:SetQuestLogItem(kind, i, q) self.lines[#self.lines + 1] = kind .. ":" .. i .. ":" .. q end
+local QL = ns.QuestList
+QL.dirty = true
+M.tick(0.6, 2)
+local function shownRows(pool)
+  local out, joined = {}, {}
+  for _, r in ipairs(pool) do
+    if r.shown then
+      out[#out + 1] = r
+      joined[#joined + 1] = r.text.text
+    end
+  end
+  return out, table.concat(joined, "\n")
+end
+local rows, all = shownRows(QL.rows)
+local qrow, silk
+for _, r in ipairs(rows) do
+  if r.quest and r.quest.id == 1 and r.text.text:find("Quest One", 1, true) then qrow = r end
+  if r.item and r.text.text:find("Silk Cloth", 1, true) then silk = r end
+end
+check(all:find("Durotar", 1, true) and all:find("[5] Quest One", 1, true) and all:find("ReadyCheck-Ready", 1, true), "by zone, levels, done ones checked")
+check(all:find("Boars slain: 3/8", 1, true) and not all:find("Done thing", 1, true), "what's left to do")
+check(qrow and qrow.text.text:find("UI-GoldIcon", 1, true), "a quest with an item from the auction house: a coin by it")
+check(silk and silk.text.text:find("UI-GoldIcon", 1, true) and silk.item.id == 4306, "the objective too, its item known")
+local bound
+for _, r in ipairs(rows) do if r.text.text:find("Bound Thing", 1, true) then bound = r end end
+check(bound and not bound.text.text:find("UI-GoldIcon", 1, true), "a bound item: no coin")
+silk.scripts.OnEnter(silk)
+check(GameTooltip.lines[1] == "item:4306" and GameTooltip.lines[2]:find("Quest One", 1, true), "the item's tooltip, for which quest")
+silk.scripts.OnLeave(silk)
+qrow.scripts.OnEnter(qrow)
+check(#setAt("questRing").items == 1, "the mouse over a quest rings its icon (" .. #setAt("questRing").items .. ")")
+qrow.scripts.OnLeave(qrow)
+check(#setAt("questRing").items == 0, "and lets go")
+-- the tabs: finished by where they're handed in, what the auction house sells
+QL.tabs.done.scripts.OnClick(QL.tabs.done)
+rows, all = shownRows(QL.rows)
+check(all:find("Orgrimmar", 1, true) and all:find("Quest Two", 1, true) and not all:find("Quest One", 1, true),
+  "Done: by the zone it's handed in (Gornek's, Orgrimmar)")
+local doneRow
+for _, r in ipairs(rows) do if r.turn then doneRow = r end end
+doneRow.scripts.OnEnter(doneRow)
+check(GameTooltip.lines[2] and GameTooltip.lines[2]:find("Gornek", 1, true), "who takes it, in its tooltip")
+doneRow.scripts.OnLeave(doneRow)
+check(QL.tabs.done.text.text:find("1", 1, true) and QL.tabs.ah.text.text:find("1", 1, true), "the tabs count them")
+QL.tabs.ah.scripts.OnClick(QL.tabs.ah)
+rows, all = shownRows(QL.rows)
+check(all:find("Silk Cloth", 1, true) and all:find("3/10", 1, true) and all:find("Quest One", 1, true) and not all:find("Bound Thing", 1, true),
+  "Auction: Silk Cloth 3/10 for Quest One")
+M.shift, M.chatOpen = true, true
+rows[1].scripts.OnClick(rows[1], "LeftButton")
+M.shift, M.chatOpen = false, false
+check(M.linked[#M.linked] and M.linked[#M.linked]:find("Silk Cloth", 1, true), "Shift+click: the item's link in chat")
+M.shift = true
+rows[1].scripts.OnClick(rows[1], "LeftButton")
+M.shift = false
+check(M.opened[#M.opened] and M.opened[#M.opened]:find("Silk Cloth", 1, true), "no chat line open: one opened with the link")
+QL.tabs.all.scripts.OnClick(QL.tabs.all)
+-- the search box: a quest by its name, what it wants, its zone, who takes it; an item by its name
+local box = QL.search
+box:SetFocus()
+box:SetText("silk")
+rows, all = shownRows(QL.rows)
+check(all:find("Quest One", 1, true) and not all:find("Quest Two", 1, true) and QL.tabs.all.text.text:find("1", 1, true),
+  "'silk': the quest that wants Silk Cloth")
+box:SetText("Quest Two")
+rows, all = shownRows(QL.rows)
+check(all:find("Quest Two", 1, true) and not all:find("Quest One", 1, true), "by its name")
+box:SetText("gornek")
+rows, all = shownRows(QL.rows)
+check(all:find("Nothing found", 1, true) and QL.tabs.done.text.text:find("1", 1, true), "'gornek': none here, the Done tab counts one")
+QL.tabs.done.scripts.OnClick(QL.tabs.done)
+rows, all = shownRows(QL.rows)
+check(all:find("Quest Two", 1, true), "there: the one Gornek takes")
+QL.tabs.all.scripts.OnClick(QL.tabs.all)
+box:SetText("durotar")
+rows, all = shownRows(QL.rows)
+check(all:find("Quest One", 1, true) and all:find("Quest Two", 1, true), "a zone's name: all its quests")
+QL.tabs.ah.scripts.OnClick(QL.tabs.ah)
+box:SetText("boar")
+rows, all = shownRows(QL.rows)
+check(all:find("Nothing found", 1, true) and not all:find("Silk Cloth", 1, true), "Auction: the search there too")
+box.scripts.OnEscapePressed(box)
+rows, all = shownRows(QL.rows)
+check(box:GetText() == "" and QL.filter == "" and all:find("Silk Cloth", 1, true) and not box:HasFocus(), "Esc: all again")
+QL.tabs.all.scripts.OnClick(QL.tabs.all)
+-- a click: the quest's page, the map on it
+qrow.scripts.OnClick(qrow, "LeftButton")
+M.tick(0.02, 40)
+check(QL.detail == 1 and QL.dpage.shown and not QL.listPage.shown, "a click: the quest's page")
+local drows, dtext = shownRows(QL.drows)
+check(dtext:find("Quest One", 1, true) and dtext:find("Slay 8 boars", 1, true) and dtext:find("Kill the boars of Durotar", 1, true),
+  "its text: what to do, its story")
+check(dtext:find("Objectives", 1, true) and dtext:find("Silk Cloth: 3/10", 1, true) and dtext:find("on the AH", 1, true), "its objectives, the AH one marked")
+check(dtext:find("Experience: 450", 1, true) and dtext:find("1250 copper", 1, true) and dtext:find("Boar Hide Belt", 1, true)
+  and dtext:find("Choose one", 1, true) and dtext:find("Shield", 1, true), "its rewards: XP, money, items, the choice")
+-- (a client with none of the game's money writers: gold, silver, copper with their coins all the same)
+local realCoin = GetCoinTextureString
+GetCoinTextureString = nil
+QL.fill()
+local _, dtext2 = shownRows(QL.drows)
+check(dtext2:find("Money: 12|TInterface\\MoneyFrame\\UI-SilverIcon:0:0:2:0|t 50|TInterface\\MoneyFrame\\UI-CopperIcon:0:0:2:0|t", 1, true)
+  and not dtext2:find("Money: 1250", 1, true), "money in silver and copper, never a bare number")
+GetCoinTextureString = realCoin
+QL.fill()
+local belt
+for _, r in ipairs(drows) do if r.reward and r.reward.name == "Boar Hide Belt" then belt = r end end
+belt.scripts.OnEnter(belt)
+check(GameTooltip.lines[1] == "reward:1:1", "a reward's tooltip: the game's own")
+belt.scripts.OnLeave(belt)
+local s = view.child.scale
+local qx = (0.33 + 0.04 * 0.52) * 1002
+local seen = view.hs + (view:GetWidth() - 264) / (2 * s)
+check(near(seen, qx, 0.5), ("and the map on its icon, in the middle of what the list leaves (%.2f vs %.2f)"):format(seen, qx))
+-- track, navigate, share, abandon
+local B = QL.buttons
+B.watch.scripts.OnClick(B.watch)
+check(M.watched[1] ~= nil and B.watch.text.text == "Untrack", "Track: tracked")
+B.nav.scripts.OnClick(B.nav)
+check(M.waypoint and M.waypoint.uiMapID == 1411 and near(M.waypoint.position.x, 0.52, 1e-6) and M.tracked, "Navigate: the game's waypoint on its objective, with the arrow")
+check(B.nav.text.text == "No arrow", "the button says how to stop it")
+M.tick(0.6, 6)
+check(QL.nav and QL.nav.id == 1, "still navigating after a while")
+M.complete[1] = true
+QL.dirty = true
+M.tick(0.6, 2)
+check(QL.nav and QL.nav.complete, "done: navigation goes on, to where it's handed in")
+M.complete[1] = nil
+QL.dirty = true
+M.tick(0.6, 2)
+B.nav.scripts.OnClick(B.nav)
+check(QL.nav == nil and M.waypoint == nil, "No arrow: the waypoint gone")
+check(not B.share.enabled, "Share: not in a group, can't")
+B.drop.scripts.OnClick(B.drop)
+local yes, warned
+for _, fr in ipairs(M.frames) do
+  if fr.kind == "Button" and fr.text and fr.shown and fr.text.text then
+    if fr.text.text == "Yes, abandon" then yes = fr end
+    if fr.text.text:find("Quest Satchel", 1, true) then warned = true end
+  end
+end
+check(yes and warned and M.abandoned == nil, "Abandon: asks first, says which items go with it")
+yes.scripts.OnClick(yes)
+check(M.abandoned == 1 and not QL.dpage.shown, "yes: abandoned (the game's own), back to the list")
+M.abandoned = nil
+-- right-click: the same as a menu
+M.group.party2 = { name = "Pal", map = 1411, x = 0.1, y = 0.1 }
+qrow.scripts.OnClick(qrow, "RightButton")
+local entries = {}
+for _, fr in ipairs(M.frames) do
+  if fr.kind == "Button" and fr.fn ~= nil and fr.shown and fr.text then entries[fr.text.text] = fr end
+end
+check(entries["Quest details"] and entries["Untrack"] and entries["Navigate (arrow)"] and entries["Share with your group"]
+  and entries["Link in chat"] and entries["Abandon quest ..."], "right-click: details, track, navigate, share, link, abandon")
+entries["Share with your group"].scripts.OnClick(entries["Share with your group"])
+check(M.pushed == 2, "shared with the group (the game's own)")
+M.group.party2 = nil
+do
+local function menuLink()
+  qrow.scripts.OnClick(qrow, "RightButton")
+  for _, fr in ipairs(M.frames) do
+    if fr.kind == "Button" and fr.shown and fr.text and fr.text.text == "Link in chat" then fr.scripts.OnClick(fr) end
+  end
+end
+M.chatOpen = true
+menuLink()
+M.chatOpen = false
+check(M.linked[#M.linked]:find("quest:1", 1, true), "its link in chat")
+menuLink()
+check(M.opened[#M.opened] and M.opened[#M.opened]:find("quest:1", 1, true), "no chat line open: one opened with its link")
+-- Shift+click on a quest in the list: tracked (Blizzard's quest log's way), again: not any more; the
+-- game tracking its most already: not, and said why
+M.shift = true
+local was = M.watched[1] ~= nil
+qrow.scripts.OnClick(qrow, "LeftButton")
+check((M.watched[1] ~= nil) == not was, "Shift+click on a quest in the list: tracked, or not any more (was " .. tostring(was) .. ")")
+qrow.scripts.OnClick(qrow, "LeftButton")
+check((M.watched[1] ~= nil) == was, "again: as it was")
+M.watched[1] = nil
+Constants = { QuestWatchConsts = { MAX_QUEST_WATCHES = 25 } }
+C_QuestLog.GetNumQuestWatches = function() return 25 end
+qrow.scripts.OnClick(qrow, "LeftButton")
+check(M.watched[1] == nil and M.errorsShown[#M.errorsShown] and M.errorsShown[#M.errorsShown]:find("25", 1, true),
+  "25 tracked already: not tracked, and why said")
+C_QuestLog.GetNumQuestWatches, Constants = nil, nil
+M.watched[1] = was and 0 or nil
+M.shift = false
+end
+-- a click on its icon on the map: its page
+QL.closeDetail()
+M.tick(0.6, 2)
+for _, it in ipairs(setAt("questie").items) do if it.icon == qIcon1 then q1 = it end end
+M.at(view, q1.px, q1.py)
+M.tick(0.05, 2)
+view.scripts.OnMouseDown(view, "LeftButton")
+view.scripts.OnMouseUp(view, "LeftButton")
+check(QL.detail == 1 and QL.dpage.shown, "a click on its icon on the map: its page")
+QL.closeDetail()
+M.tick(0.6, 2)
+
+---------------------------------------------------------------------------------------------------
+-- search
+---------------------------------------------------------------------------------------------------
+local F = ns.Search
+F.box:SetFocus()
+F.box:SetText("barr")
+check(F.results:IsShown() and F.found[1] and F.found[1].name == "The Barrens", "search: The Barrens first")
+F.box:SetText("rage")
+check(F.found[1] and F.found[1].name == "Ragefire Chasm", "a dungeon")
+F.box:SetText("orgr")
+check(F.found[1] and F.found[1].name == "Orgrimmar", "the city before its flight master")
+F.box.scripts.OnEnterPressed(F.box)
+M.tick(0.02, 40)
+check(not F.results:IsShown() and F.box:GetText() == "" and not F.box:HasFocus(), "Enter: there, the box cleared")
+F.box:SetFocus()
+F.box:SetText("zzzz")
+check(#F.found == 0 and F.results:IsShown() and F.empty.shown, "nothing found: says so")
+F.box.scripts.OnEscapePressed(F.box)
+check(not F.results:IsShown(), "Esc: away")
+
+---------------------------------------------------------------------------------------------------
+-- guild and friends
+---------------------------------------------------------------------------------------------------
+M.fire("GUILD_ROSTER_UPDATE")
+M.tick(1.1, 2)
+M.fire("CHAT_MSG_ADDON", "OpenMapLoc", "L1\t1411\t0.6000\t0.6000\tMAGE\t50", "GUILD", "Mage-Firstborn")
+M.tick(1.1, 2)
+local dots = setAt("social").items
+check(#dots == 1 and dots[1].name == "Mage" and near(dots[1].r, 0.25), "a guild mate's dot in their class colour")
+local badges = setAt("socialZones").items
+check(#badges == 1 and Geo == nil and ns.Geo.name(badges[1].map) == "The Barrens", "a badge on the zone of one who doesn't share")
+M.fire("CHAT_MSG_ADDON", "OpenMapLoc", "L0", "GUILD", "Mage-Firstborn")
+M.tick(1.1, 2)
+check(#setAt("social").items == 0, "stopped sharing: the dot goes")
+M.fire("CHAT_MSG_ADDON", "OpenMapLoc", "L1\t1411\t0.6\t0.6\tMAGE\t50", "WHISPER", "Stranger-Firstborn")
+M.tick(1.1, 2)
+check(#setAt("social").items == 0, "a whisper from someone not a friend: nothing")
+M.fire("CHAT_MSG_ADDON", "OpenMapLoc", "L1\t1411\t0.5\t0.4\tPALADIN\t54", "GUILD", "Gusso-Firstborn")
+M.tick(1.1, 2)
+check(#setAt("social").items == 0, "your own place back from the guild: no dot of you")
+-- Forever: a name and a surname (UnitName gives them apart; the roster and the chat together, with
+-- the realm): you, back from the guild and on its roster, aren't a guild mate
+local realUnitName, realRoster = UnitName, GetGuildRosterInfo
+RegionalUniqueNamesEnabled = function() return true end
+Constants = { CharacterNameSeparatorConsts = { CHARACTERNAME_SURNAME_SEPARATOR = " " } }
+function UnitName(u)
+  if u == "player" then return "Gusso", "Firstborn" end
+  if M.group[u] then return M.group[u].name, M.group[u].surname end
+end
+function GetGuildRosterInfo(i)
+  if i == 1 then return "Gusso Firstborn-CAMWOWEU5Realm1PvE", "", 0, 54, "Paladin", "Durotar", "", "", true, 0, "PALADIN" end
+  if i == 2 then return "Kroko Hroch-CAMWOWEU5Realm1PvE", "", 0, 40, "Warrior", "The Barrens", "", "", true, 0, "WARRIOR" end
+end
+local S = ns.Social
+M.fire("GUILD_ROSTER_UPDATE")
+M.tick(1.1, 2)
+check(S.roster["Kroko Hroch-CAMWOWEU5Realm1PvE"] and not S.roster["Gusso Firstborn-CAMWOWEU5Realm1PvE"], "Forever: you're not on the roster's map, your guild mate is")
+M.fire("CHAT_MSG_ADDON", "OpenMapLoc", "L1\t1411\t0.5000\t0.4000\tPALADIN\t54", "GUILD", "Gusso Firstborn-CAMWOWEU5Realm1PvE")
+M.fire("CHAT_MSG_ADDON", "OpenMapLoc", "L1\t1411\t0.6000\t0.6000\tWARRIOR\t40", "GUILD", "Kroko Hroch-CAMWOWEU5Realm1PvE")
+M.tick(1.1, 2)
+dots = setAt("social").items
+check(#dots == 1 and dots[1].name == "Kroko Hroch", "Forever: no dot of you chasing you, your guild mate's there (" .. #dots .. ")")
+M.group.party1 = { name = "Kroko", surname = "Hroch", map = 1411, x = 0.6, y = 0.6 }
+S.dirty = true
+M.tick(1.1, 2)
+check(#setAt("social").items == 0, "in your group: only the group's dot of them")
+M.group.party1 = nil
+M.fire("CHAT_MSG_ADDON", "OpenMapLoc", "L0", "GUILD", "Kroko Hroch-CAMWOWEU5Realm1PvE")
+UnitName, GetGuildRosterInfo, RegionalUniqueNamesEnabled, Constants = realUnitName, realRoster, nil, nil
+M.fire("GUILD_ROSTER_UPDATE")
+M.tick(1.1, 2)
+check(#setAt("social").items == 0 and S.roster["Grunt-Firstborn"], "back as it was")
+-- your own place: sent to the guild once you share it, never from an instance
+GussoMapAPI.Set("share", true)
+M.tick(2.1, 2)
+local sentL1
+for _, m in ipairs(M.sent) do if m[2]:sub(1, 2) == "L1" and m[3] == "GUILD" then sentL1 = m[2] end end
+check(sentL1 and sentL1:find("^L1\t1411\t"), "your place to the guild: " .. tostring(sentL1))
+M.instance = true
+M.tick(2.1, 2)
+check(M.sent[#M.sent][2] == "L0", "in an instance: stopped, they're told")
+M.instance = false
+GussoMapAPI.Set("share", false)
+local before = #M.sent
+M.tick(2.1, 15)
+local leaked = false
+for i = before + 1, #M.sent do if M.sent[i][2]:sub(1, 2) == "L1" then leaked = true end end
+check(not leaked, "sharing off: nothing sent")
+
+---------------------------------------------------------------------------------------------------
+-- inside a dungeon: its map as the map opens, this run's kills, what drops, the journal's quests
+---------------------------------------------------------------------------------------------------
+f:Hide()
+M.now = M.now + 61
+ForeverDungeonJournal_NS = { DB = { ["Ragefire Chasm"] = {
+    bosses = {
+      { name = "Oggleflint", aliases = { "Oggleflint" }, loot = { { 14149, "Subterranean Cape", "Back, Cloth", 3 } } },
+      { name = "Taragaman the Hungerer", loot = { { 14145, "Cursed Felblade", "One-Hand, Sword", 3 } } },
+      { name = "Jergosh the Invoker", loot = {} },
+      { name = "Bazzalan" } },
+    quests = { { id = 10, name = "Into the Chasm", level = 15, faction = "Horde", objective = "Kill things.", pickup = "Rahauro, Thunder Bluff", turnin = "Rahauro" },
+      { id = 11, name = "Alliance Only", level = 15, faction = "Alliance" },
+      { id = 12, name = "Chasm Errand", level = 16, requires = 13, faction = "Both", objective = "Fetch a thing.", pickup = "Grunt Ogg, Orgrimmar",
+        turnin = "Grunt Ogg", rewards = "Choose: Boots or Gloves", rewardItems = { { 9001, "Errand Boots", 2 } } },
+      { id = 13, name = "Old Chasm Job", level = 14, faction = "Horde" } } } },
+  RUNLOG_ENCOUNTERS = { [1443] = { 0, "Oggleflint" } },
+  OpenBossPage = function(key) M.djOpened = key end }
+ForeverDungeonJournal_Toggle = function() end
+GussoMapDB.dungeonTab = "bosses"
+M.instance, M.instanceKind, M.instanceID = true, "party", 389
+M.best, M.pos = 2000, nil
+M.fire("PLAYER_ENTERING_WORLD")
+GussoMap_Toggle()
+M.tick(0.02, 5)
+check(D.frame:IsShown() and D.inst[1] == 389 and D.inside == 389, "the map opened in Ragefire Chasm: its map")
+check(D.djButton.shown and D.journalKey == "Ragefire Chasm", "the journal has it: its book")
+local function cardText()
+  local t = {}
+  for _, r in ipairs(D.rows) do if r.shown then t[#t + 1] = r.text.text end end
+  return table.concat(t, "\n")
+end
+check(cardText():find("1.  Oggleflint", 1, true) and cardText():find("ChatFrameExpandArrow", 1, true), "its bosses, the next one marked")
+M.fire("ENCOUNTER_END", 1443, "Oggleflint", 1, 5, 1)
+check(cardText():find("ReadyCheck-Ready", 1, true) and GussoMapDB.run and GussoMapDB.run.killed["oggleflint"], "Oggleflint killed: checked")
+local tar
+for _, r in ipairs(D.rows) do if r.shown and r.boss and r.boss.name == "Taragaman the Hungerer" then tar = r end end
+check(tar and tar.text.text:find("ChatFrameExpandArrow", 1, true), "the next one now: Taragaman")
+tar.scripts.OnClick(tar, "LeftButton")
+check(cardText():find("Cursed Felblade", 1, true) and not cardText():find("Subterranean Cape", 1, true), "a click: what it drops")
+local blade
+for _, r in ipairs(D.rows) do if r.shown and r.itemID == 14145 then blade = r end end
+blade.scripts.OnEnter(blade)
+check(GameTooltip.lines[1] == "item:14145", "the item's own tooltip")
+blade.scripts.OnLeave(blade)
+-- the quests: yours, the ones you can take, the done ones; each opens over the card
+table.insert(M.log, { title = "Into the Chasm", level = 15, questID = 10 })
+M.doneQuests = { [13] = true }
+D.tabs.quests.scripts.OnClick(D.tabs.quests)
+local qt = cardText()
+check(qt:find("Into the Chasm", 1, true) and not qt:find("Alliance Only", 1, true), "the journal's quests, your faction's")
+local iV, iM, iH = qt:find("In your log", 1, true), qt:find("Available", 1, true), qt:find("Done", 1, true)
+local iChasm, iErrand, iOld = qt:find("Into the Chasm", 1, true), qt:find("Chasm Errand", 1, true), qt:find("Old Chasm Job", 1, true)
+check(iV and iM and iH and iV < iChasm and iChasm < iM and iM < iErrand and iErrand < iH and iH < iOld,
+  "grouped: in your log, you can take, done")
+local function qrowOf(name)
+  for _, r in ipairs(D.rows) do if r.shown and r.quest and r.quest.name == name then return r end end
+end
+local QL = ns.QuestList
+local chasm = qrowOf("Into the Chasm")
+chasm.scripts.OnClick(chasm, "LeftButton")
+check(QL.over and QL.detail == 10 and ns.UI.panel.shown and ns.UI.panel.level > D.frame.level and D.frame.shown,
+  "yours: its page over the dungeon's card")
+check(QL.buttons.watch.shown and QL.buttons.drop.shown and QL.buttons.share.text.text == "Share", "with all it can do")
+check(not D.card.shown, "the card under it put away (nothing shows through)")
+QL.buttons.watch.scripts.OnClick(QL.buttons.watch)
+check(M.watched[10] ~= nil, "tracked from inside the dungeon")
+local backBtn
+for _, fr in ipairs(M.frames) do if fr.kind == "Button" and fr.text and fr.text.text == "< Back" and fr.parent == QL.dpage then backBtn = fr end end
+backBtn.scripts.OnClick(backBtn)
+check(not QL.over and QL.detail == nil and D.frame.shown and D.card.shown and ns.UI.panel.level < D.frame.level, "Back: back to the dungeon's card")
+local errand = qrowOf("Chasm Errand")
+LibQuestieDB.Quest.Get = (function(old) return function(id, key)
+  if id == 12 and key == "startedBy" then return { { 400 } } end
+  return old(id, key)
+end end)(LibQuestieDB.Quest.Get)
+LibQuestieDB.Npc.Get = (function(old) return function(id, key)
+  if id == 400 then return ({ name = "Grunt Ogg", spawns = { [14] = { { 40, 40 } } } })[key] end
+  return old(id, key)
+end end)(LibQuestieDB.Npc.Get)
+errand.scripts.OnClick(errand, "LeftButton")
+local itxt = {}
+for _, r in ipairs(QL.drows) do if r.shown then itxt[#itxt + 1] = r.text.text end end
+itxt = table.concat(itxt, "\n")
+check(QL.info and QL.info.id == 12 and itxt:find("Not picked up yet", 1, true) and itxt:find("Pick up: Grunt Ogg, Orgrimmar", 1, true)
+  and itxt:find("Errand Boots", 1, true), "one you haven't got: where it's taken, its rewards")
+check(not QL.buttons.watch.shown and not QL.buttons.drop.shown and QL.buttons.nav.enabled and QL.buttons.share.text.text == "On the map",
+  "and the way to its giver")
+M.waypoint = nil
+QL.buttons.nav.scripts.OnClick(QL.buttons.nav)
+check(M.waypoint and M.waypoint.uiMapID == 1411 and near(M.waypoint.position.x, 0.4, 1e-6), "Navigate: the arrow to Grunt Ogg")
+QL.buttons.share.scripts.OnClick(QL.buttons.share)
+check(not D.frame.shown and not QL.over and QL.info == nil, "Na mape: the dungeon's map put away")
+M.waypoint, M.tracked = nil, false
+table.remove(M.log)
+M.doneQuests = nil
+D.djButton.scripts.OnClick(D.djButton)
+check(M.djOpened == "Ragefire Chasm", "the book: the journal at the dungeon")
+GussoMapDB.dungeonTab = "bosses"
+f:Hide()
+M.instance, M.instanceKind, M.instanceID = false, nil, nil
+M.fire("PLAYER_ENTERING_WORLD")
+M.now = M.now + 120
+M.instance, M.instanceKind, M.instanceID = true, "party", 389
+M.fire("PLAYER_ENTERING_WORLD")
+check(GussoMapDB.run.killed["oggleflint"], "back in a moment later (a death, a run back): the kills kept")
+M.instance, M.instanceKind, M.instanceID = false, nil, nil
+M.fire("PLAYER_ENTERING_WORLD")
+M.now = M.now + 3600
+M.instance, M.instanceKind, M.instanceID = true, "party", 389
+M.fire("PLAYER_ENTERING_WORLD")
+check(not GussoMapDB.run.killed["oggleflint"], "in again an hour later: a new run")
+GussoMapAPI.Set("dungeonInside", false)
+GussoMap_Toggle()
+M.tick(0.02, 3)
+check(not D.frame:IsShown(), "the setting off: the world map in a dungeon too")
+f:Hide()
+GussoMapAPI.Set("dungeonInside", true)
+M.instance, M.instanceKind, M.instanceID = false, nil, nil
+M.fire("PLAYER_ENTERING_WORLD")
+
+-- a dungeon the game has no map of (Forever's own): the journal's pictures of its floors, its bosses
+-- where it has them, the way in, the ways between the floors; ours where the game has one
+local DJNS = ForeverDungeonJournal_NS
+DJNS.DB["Blackmaw Hold"] = { bosses = { { name = "Grove Warden", loot = {} }, { name = "Grotto Horror" } }, quests = {} }
+DJNS.L = function(key, ...)
+  local s = ({ MAP_SWIM_HERE = "Swim underwater here for level %d", MAP_FLOOR = "Level %d" })[key]
+  return s and s:format(...) or key
+end
+local BM = "Interface\\AddOns\\ForeverDungeonJournal\\Media\\BlackmawHold"
+DJNS.DUNGEON_MAPS = {
+  ["Blackmaw Hold"] = {
+    floors = { { texture = BM .. "GroveMap", texBottom = 683 / 1024, label = "Blackmaw Grove" },
+      { texture = BM .. "FesteringGrottoMap", texBottom = 683 / 1024, label = "Festering Grotto" } },
+    entrance = { floor = 1, x = 0.183, y = 0.740, angle = 90 },
+    transitions = { { floor = 1, to = 2, x = 0.5, y = 0.5 }, { floor = 2, to = 1, x = 0.3, y = 0.2, tipKey = "MAP_SWIM_HERE" },
+      { floor = 1, to = 7, x = 0.9, y = 0.9 } },
+    turnins = { { npc = "Grove Keeper", x = 0.2, y = 0.3 } },
+    bosses = { { name = "Grotto Horror", floor = 2, x = 0.25, y = 0.75 }, { name = "Quest Beast", x = 0.6, y = 0.6, npcID = 1, quest = 5 } } },
+  ["Ragefire Chasm"] = { floors = { { texture = "Interface\\AddOns\\ForeverDungeonJournal\\Media\\RagefireMap", texBottom = 683 / 1024 } } },
+}
+M.subzone = "Festering Grotto"
+function GetSubZoneText() return M.subzone end
+M.instance, M.instanceKind, M.instanceID = true, "party", 2974
+M.fire("PLAYER_ENTERING_WORLD")
+GussoMap_Toggle()
+M.tick(0.02, 5)
+check(D.frame:IsShown() and D.inst[1] == 2974 and D.floors and D.floors.dj and #D.floors == 2, "Blackmaw Hold: the journal's map of it")
+check(D.floorIdx == 2 and D.hereIdx == 2 and D.floorText.text:find("Festering Grotto", 1, true) and D.floorText.text:find("you're here", 1, true),
+  "on the floor you're on, by its name (" .. tostring(D.floorText.text) .. ")")
+check(D.pic.shown and D.pic.file == BM .. "FesteringGrottoMap" and near(D.pic.tc[2], 1) and near(D.pic.tc[4], 683 / 1024),
+  "its picture: the art's part of the texture")
+local tilesOn = 0
+for _, t in ipairs(D.tiles) do if t.shown then tilesOn = tilesOn + 1 end end
+check(tilesOn == 0 and not D.none.shown and D.credit.shown and D.credit.text:find("DungeonJournal", 1, true), "no tiles; the credit")
+local horror
+for _, p in ipairs(D.pins) do if p.shown and p.boss and p.boss.name == "Grotto Horror" then horror = p end end
+local hp = horror and horror.points[#horror.points]
+check(hp and near(hp[4], 0.25 * D.art.w) and near(hp[5], -0.75 * D.art.h), "its boss where the journal has it")
+local function spotsOn()
+  local out = {}
+  for _, b in ipairs(D.spots) do if b.shown then out[#out + 1] = b end end
+  return out
+end
+local up = spotsOn()
+check(#up == 1 and not up[1].label.shown and up[1].spot.to == 1, "floor 2: the way back up, no label")
+up[1].scripts.OnEnter(up[1])
+check(GameTooltip.lines[1] == "Swim underwater here for level 1" and GameTooltip.lines[2] == "To: Blackmaw Grove",
+  "its tooltip: the journal's words, where it goes")
+up[1].scripts.OnLeave(up[1])
+up[1].scripts.OnClick(up[1], "LeftButton")
+check(D.floorIdx == 1 and D.pic.file == BM .. "GroveMap" and D.floorText.text:find("Blackmaw Grove", 1, true)
+  and not D.floorText.text:find("you're here", 1, true), "a click: up on floor 1")
+local kinds, door, down = {}, nil, nil
+for _, b in ipairs(spotsOn()) do
+  kinds[b.spot.kind] = (kinds[b.spot.kind] or 0) + 1
+  if b.spot.kind == "in" then door = b end
+  if b.spot.kind == "to" then down = b end
+end
+check(kinds["in"] == 1 and kinds.to == 1 and kinds.npc == 1 and kinds.mob == 1, "floor 1: the way in, the way down, the quest giver, the quest's target (not a floor it hasn't)")
+check(door and door.label.shown and door.label.text == "Entrance" and door.label.points[1][1] == "BOTTOM", "the way in: Entrance, above it (its arrow points up)")
+check(down and down.label.text == "> Festering Grotto", "the way down: where to")
+local beast
+for _, p in ipairs(D.pins) do if p.shown and p.boss and p.boss.name == "Quest Beast" then beast = p end end
+check(not beast and not horror.shown, "a quest's target isn't a boss; floor 2's boss not on floor 1")
+down.scripts.OnClick(down, "LeftButton")
+check(D.floorIdx == 2, "and down again")
+-- the floor you've come to, as you go
+M.subzone = "Blackmaw Grove"
+M.fire("ZONE_CHANGED_INDOORS")
+check(D.floorIdx == 1 and D.hereIdx == 1 and D.floorText.text:find("you're here", 1, true), "up a floor: the map with you")
+-- ours where the game has a map, even where the journal has one too
+f:Hide()
+M.instance, M.instanceKind, M.instanceID = false, nil, nil
+M.fire("PLAYER_ENTERING_WORLD")
+GussoMap_Toggle()
+M.tick(0.02, 5)
+dsets.click(dsets, rfc)
+tiles = 0
+for _, t in ipairs(D.tiles) do if t.file and t.shown then tiles = tiles + 1 end end
+check(D.frame:IsShown() and D.floors and not D.floors.dj and tiles == 12 and not D.pic.shown and not D.credit.shown,
+  "Ragefire: the game's own map still")
+D.close()
+-- no journal: no map of it, and where to get one
+local bmInst
+for _, e in ipairs(ns.MapPlaces.instances) do
+  for _, inst in ipairs(e[4]) do if inst[1] == 2974 then bmInst = inst end end
+end
+ForeverDungeonJournal_NS = nil
+D.open(bmInst)
+check(D.frame:IsShown() and D.floors == nil and D.none.shown and D.none.text:find("DungeonJournal", 1, true) and not D.credit.shown,
+  "without the journal: no map, and where to get one")
+check(#spotsOn() == 0 and #M.errors == 0, "no marks left over, no errors")
+D.close()
+M.subzone = nil
+f:Hide()
+M.best, M.pos = 1411, { 0.5, 0.4 }
+ForeverDungeonJournal_NS = nil
+M.now = M.now + 61
+GussoMap_Toggle()
+M.tick(0.02, 5)
+check(not D.frame:IsShown(), "outside: the world")
+
+---------------------------------------------------------------------------------------------------
+-- its own settings: the gear in the title bar, /gmap settings
+---------------------------------------------------------------------------------------------------
+C_AddOns = { IsAddOnLoaded = function(name) return name == "Questie" end }
+local Set = ns.Settings
+check(Set.button and Set.button.shown and Set.panel and not Set.panel.shown, "the gear in the title bar")
+Set.button.scripts.OnClick(Set.button)
+check(Set.panel.shown and Set.panel.level > ns.UI.panel.level, "a click: the settings, over the quest list")
+local function rowOf(key)
+  for _, r in ipairs(Set.rows) do if r.key == key then return r end end
+end
+local routes = rowOf("routes")
+check(routes and routes.tick.shown == (GussoMapDB.routes and true or false), "each switch as it's set")
+local before = GussoMapDB.routes
+routes.scripts.OnClick(routes)
+check(GussoMapDB.routes == not before and routes.tick.shown == not before, "a click: the switch, and the map with it")
+routes.scripts.OnClick(routes)
+local unexp = rowOf("unexplored")
+unexp.buttons[3].scripts.OnClick(unexp.buttons[3])
+check(GussoMapDB.unexplored == "hide", "a choice: unexplored areas hidden")
+unexp.buttons[2].scripts.OnClick(unexp.buttons[2])
+local bright = rowOf("brightness")
+GussoMapDB.brightness = 1
+bright.down.scripts.OnClick(bright.down)
+check(near(GussoMapDB.brightness, 0.95, 1e-9) and bright.text.text:find("95%", 1, true), "a number: a step down, shown")
+bright.up.scripts.OnClick(bright.up)
+bright.up.scripts.OnClick(bright.up)
+check(near(GussoMapDB.brightness, 1, 1e-9), "and no further than its top")
+local hn = rowOf("handynotes")
+local hnWas = GussoMapDB.handynotes
+hn.scripts.OnClick(hn)
+check(GussoMapDB.handynotes == hnWas and hn.alpha < 1, "an addon that isn't there: its switch greyed out, off limits")
+GussoMapAPI.Set("routes", not GussoMapDB.routes)
+check(routes.tick.shown == (GussoMapDB.routes and true or false), "set from elsewhere: the panel follows")
+GussoMapAPI.Set("routes", not GussoMapDB.routes)
+Set.close.scripts.OnClick(Set.close)
+check(not Set.panel.shown, "x: closed")
+SlashCmdList.GUSSOMAP("settings")
+check(Set.panel.shown, "/gmap settings: open")
+f:Hide()
+check(not Set.panel.shown, "closing the map closes them too")
+SlashCmdList.GUSSOMAP("settings")
+check(f:IsShown() and Set.panel.shown, "/gmap settings with the map closed: the map, and them")
+Set.hide()
+C_AddOns = nil
+
+-- "Find me": the arrow by the gear, and /gmap me (the map closed: opened); the map on you, a ping
+do
+  local View = ns.View
+  local fm = Set.findButton
+  check(fm and fm.shown and fm.points and fm.points[1] and fm.points[1][2] == Set.button, "Find me: by the gear in the title bar")
+  local pwx, pwy = ns.Geo.unit("player")
+  local function onYou()
+    return math.abs(ns.V.cx - pwx) < 0.5 and math.abs(ns.V.cy - pwy) < 0.5
+  end
+  View.set(ns.Geo.W * 0.8, ns.Geo.H * 0.2, View.fitWorld() * 3)
+  M.tick(0.02, 3)
+  check(not onYou(), "(the map elsewhere)")
+  ns.Over.pingAt = nil
+  fm.scripts.OnClick(fm)
+  M.tick(0.05, 4)
+  local pinged = ns.Over.pingAt ~= nil
+  M.tick(0.05, 36)
+  check(onYou() and pinged, "a click: the map on you, and a ping where you are")
+  View.set(ns.Geo.W * 0.8, ns.Geo.H * 0.2, View.fitWorld() * 3)
+  M.tick(0.02, 3)
+  f:Hide()
+  SlashCmdList.GUSSOMAP("me")
+  M.tick(0.05, 40)
+  check(f:IsShown() and onYou(), "/gmap me with the map closed: the map, on you")
+end
+
+-- Forever's names: the flight masters known kept by name and surname; the list kept under the first
+-- name before goes to the first of its characters, not to all of them
+local FLs = ns.Places.Flights
+local realUN = UnitName
+GussoMapDB.flightsKnown = { ["Gusso"] = { ["Orgrimmar, Durotar"] = true } }
+function UnitName(u) if u == "player" then return "Gusso", "Firstborn" end return realUN(u) end
+FLs.mine = nil
+check(FLs.learned()["Orgrimmar, Durotar"] and GussoMapDB.flightsKnown["Gusso Firstborn"] and not GussoMapDB.flightsKnown["Gusso"],
+  "Forever: kept by name and surname, the old list taken over")
+function UnitName(u) if u == "player" then return "Gusso", "Grimm" end return realUN(u) end
+FLs.mine = nil
+check(next(FLs.learned()) == nil and GussoMapDB.flightsKnown["Gusso Grimm"] and GussoMapDB.flightsKnown["Gusso Firstborn"],
+  "another character of that first name: a list of its own")
+UnitName = realUN
+FLs.mine = nil
+
+---------------------------------------------------------------------------------------------------
+-- your quests' areas: the game's own (a QuestPOIFrame for each zone in view), the lit one over them;
+-- and Questie's tooltip let go as Questie does, off its icon (else a creature's quest lines twice)
+---------------------------------------------------------------------------------------------------
+local Areas, Geo, View = ns.Areas, ns.Geo, ns.View
+if not f:IsShown() then GussoMap_Toggle() end
+QL.closeDetail()
+QL.nav, M.stQuest = nil, nil
+M.cursor = { 2, 2 }   -- (the mouse off the map: nothing pointed at there)
+check(GussoMapDB.questAreas == "all", "quest areas: all of them, to start with")
+local function shownOf(list)
+  local out = {}
+  for _, fr in ipairs(list) do if fr.shown then out[#out + 1] = fr end end
+  return out
+end
+local function onMap(list, m)
+  for _, fr in ipairs(shownOf(list)) do if fr.map == m then return fr end end
+end
+local dl, dt, dr, dbt = Geo.rect(1411)
+View.set((dl + dr) / 2, (dt + dbt) / 2, View.fitScale(dl, dt, dr, dbt))
+M.tick(0.02, 3)
+local dur, org = onMap(Areas.frames, 1411), onMap(Areas.frames, 1454)
+check(#shownOf(Areas.frames) == 2 and dur and org, "a frame for each map in view with quests on it: Durotar, Orgrimmar")
+check(dur and dur.blobs[1] and dur.blobs[3] and not dur.blobs[2], "Durotar's: what's left to do there (the done one not)")
+check(org and org.blobs[4] and not org.blobs[3], "Orgrimmar's: its own quest, not the one Durotar has at the same place")
+check(dur and dur.fill == "Interface\\WorldMap\\UI-QuestBlob-Inside" and dur.border == "Interface\\WorldMap\\UI-QuestBlob-Outside"
+  and dur.mouse == false, "Blizzard's look; the mouse goes through")
+local pt = dur and dur.points[1]
+check(pt and pt[1] == "TOPLEFT" and pt[2] == ns.UI.canvas and near(pt[4], dl) and near(pt[5], -dt) and near(dur.w, dr - dl)
+  and near(dur.h, dbt - dt), "on Durotar's place on the canvas")
+check(dur and dur.level == ns.UI.canvas.level + 8 and dur.level < ns.UI.over.level, "over the map's art, under the icons")
+check(#shownOf(Areas.bright) == 0, "none lit: none pointed at, none followed")
+local draws = dur.draws
+View.set((dl + dr) / 2 + 3, (dt + dbt) / 2, View.fitScale(dl, dt, dr, dbt))
+check(dur.draws > draws and dur.blobs[1], "the map moved: drawn again at once")
+local nones = dur.nones
+M.tick(0.02, 4)
+check(dur.nones == nones + 1, "and once more as it comes to rest (" .. (dur.nones - nones) .. ")")
+draws = dur.draws
+local savedPts = {}
+for i = 1, f:GetNumPoints() do savedPts[i] = { f:GetPoint(i) } end
+f:ClearAllPoints()
+f:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 37, -41)
+M.tick(0.02, 2)
+check(dur.draws > draws and dur.blobs[1], "the window moved: drawn again")
+draws = dur.draws
+M.tick(0.02, 3)
+check(dur.draws == draws, "and not while nothing moves")
+f:ClearAllPoints()
+for _, p in ipairs(savedPts) do f:SetPoint(unpack(p)) end
+M.tick(0.02, 2)
+-- pointed at in the list
+QL.dirty = true
+M.tick(0.6, 2)
+local qr
+for _, r in ipairs(shownRows(QL.rows)) do if r.quest and r.quest.id == 1 then qr = r end end
+qr.scripts.OnEnter(qr)
+M.tick(0.02, 2)
+local lit = onMap(Areas.bright, 1411)
+check(#shownOf(Areas.bright) == 1 and lit and lit.blobs[1] and not lit.blobs[3] and lit.level == dur.level + 1 and lit.fillA > dur.fillA,
+  "a quest pointed at in the list: its area lit, over the rest")
+qr.scripts.OnLeave(qr)
+M.tick(0.02, 2)
+check(#shownOf(Areas.bright) == 0, "the mouse off it: not lit")
+-- followed: the game's, or its page open
+M.stQuest = 3
+M.tick(0.02, 2)
+lit = onMap(Areas.bright, 1411)
+check(lit and lit.blobs[3] and not lit.blobs[1], "the quest the game follows: lit")
+M.stQuest = nil
+QL.openByID(1)
+M.tick(0.02, 40)
+lit = onMap(Areas.bright, 1411)
+check(lit and lit.blobs[1], "its page open: lit")
+QL.closeDetail()
+M.tick(0.02, 2)
+check(#shownOf(Areas.bright) == 0, "the page closed: not")
+View.set((dl + dr) / 2, (dt + dbt) / 2, View.fitScale(dl, dt, dr, dbt))
+M.tick(0.02, 3)
+-- its icon on the map pointed at: lit; off it, Questie's own leaving
+local qi
+for _, it in ipairs(setAt("questie").items) do if it.icon == qIcon1 then qi = it end end
+local leaves = qIcon1.leaves
+M.at(view, qi.px, qi.py)
+M.tick(0.05, 3)
+lit = onMap(Areas.bright, 1411)
+check(GameTooltip.shown and GameTooltip.ShownAsMapIcon and lit and lit.blobs[1], "its icon pointed at: Questie's tooltip, the quest's area lit")
+M.at(view, 5, 5)
+M.tick(0.05, 3)
+check(qIcon1.leaves == leaves + 1 and not GameTooltip.ShownAsMapIcon and GameTooltip._Rebuild == nil and not GameTooltip.shown,
+  "off it: Questie's own leaving (its mark off: a creature's quest lines once, not twice)")
+check(#shownOf(Areas.bright) == 0, "and its area no longer lit")
+M.at(view, qi.px, qi.py)
+M.tick(0.05, 3)
+M.cursor = { 2, 2 }
+M.tick(0.05, 3)
+check(qIcon1.leaves == leaves + 2 and not GameTooltip.ShownAsMapIcon, "off the map from the icon: the same")
+-- (another of Questie's icons has had the tooltip since, the minimap's: its own, left to it)
+M.at(view, qi.px, qi.py)
+M.tick(0.05, 3)
+modules.MapIconTooltip.ShowOnTooltip(qMini, GameTooltip, nil, { qMini })
+M.cursor = { 2, 2 }
+M.tick(0.05, 3)
+check(GameTooltip.shown and GameTooltip.ShownAsMapIcon and GameTooltip:GetOwner() == qMini and GameTooltip._owner == qMini
+  and qIcon1.leaves == leaves + 2, "another of Questie's icons with the tooltip since: left to it")
+GameTooltip:Hide()
+GameTooltip.ShownAsMapIcon = false
+-- (another frame's tooltip since, not Questie's: left on screen, the icons put back, the mark off)
+M.at(view, qi.px, qi.py)
+M.tick(0.05, 3)
+local other = CreateFrame("Frame", nil, UIParent)
+GameTooltip:SetOwner(other)
+GameTooltip:AddLine("Attack")
+GameTooltip:Show()
+M.cursor = { 2, 2 }
+M.tick(0.05, 3)
+check(GameTooltip.shown and GameTooltip:GetOwner() == other and not GameTooltip.ShownAsMapIcon and GameTooltip._Rebuild == nil
+  and (qIcon1.unlit or 0) == 1, "another frame's tooltip since: left as it is, Questie's mark off it")
+GameTooltip:Hide()
+-- the setting
+local areasRow = rowOf("questAreas")
+check(areasRow and #areasRow.buttons == 3, "in the settings: All, Just one, Off")
+areasRow.buttons[2].scripts.OnClick(areasRow.buttons[2])
+M.tick(0.02, 2)
+check(GussoMapDB.questAreas == "one" and #shownOf(Areas.frames) == 0 and #shownOf(Areas.bright) == 0, "Just one: none but the lit one")
+M.stQuest = 1
+M.tick(0.02, 2)
+lit = onMap(Areas.bright, 1411)
+check(#shownOf(Areas.bright) == 1 and lit and lit.blobs[1], "the one followed")
+areasRow.buttons[3].scripts.OnClick(areasRow.buttons[3])
+M.tick(0.02, 2)
+check(GussoMapDB.questAreas == "off" and #shownOf(Areas.bright) == 0 and #shownOf(Areas.frames) == 0, "Off: none")
+M.stQuest = nil
+areasRow.buttons[1].scripts.OnClick(areasRow.buttons[1])
+M.tick(0.02, 2)
+check(#shownOf(Areas.frames) == 2, "All again")
+-- the quest log changes: drawn anew
+M.complete[3] = true
+M.fire("QUEST_LOG_UPDATE")
+M.tick(0.02, 2)
+dur = onMap(Areas.frames, 1411)
+check(dur and dur.blobs[1] and not dur.blobs[3], "a quest done: its area gone")
+org = onMap(Areas.frames, 1454)
+check(org and org.blobs[4], "(Orgrimmar's own still there)")
+M.complete[3] = nil
+M.fire("QUEST_LOG_UPDATE")
+M.tick(0.02, 2)
+-- zoomed out to the continent: none (as the quests' icons)
+View.set(Geo.W / 2, Geo.H / 2, View.fitWorld())
+M.tick(0.02, 3)
+check(#shownOf(Areas.frames) == 0, "the whole world in view: no areas")
+View.set((dl + dr) / 2, (dt + dbt) / 2, View.fitScale(dl, dt, dr, dbt))
+M.tick(0.02, 3)
+check(#shownOf(Areas.frames) == 2, "back in: there again")
+f:Hide()
+check(#shownOf(Areas.frames) == 0, "the map closed: gone with it")
+GussoMap_Toggle()
+M.tick(0.02, 5)
+check(#shownOf(Areas.frames) >= 1, "opened again: back")
+
+-- the mouse over an area: its quest, and what's left to do there (two there: both)
+table.insert(M.log, { title = "Quest Five", level = 7, questID = 5 })
+table.insert(M.onMap[1411], { questID = 5, x = 0.6, y = 0.5 })
+M.fire("QUEST_LOG_UPDATE")
+View.set((dl + dr) / 2, (dt + dbt) / 2, View.fitScale(dl, dt, dr, dbt))
+M.tick(0.02, 3)
+local function viewAt(m, x, y) return View.toView(Geo.toWorld(m, x, y)) end
+M.at(view, viewAt(1411, 0.42, 0.33))
+M.tick(0.05, 3)
+check(GameTooltip.shown and GameTooltip.lines[1] == "[5] Quest One" and GameTooltip.lines[2] == "- Boars slain: 3/8"
+  and GameTooltip.lines[3] and GameTooltip.lines[3]:find("Click", 1, true)
+  and GameTooltip.lines[4] and GameTooltip.lines[4]:find("Shift+click", 1, true) and #GameTooltip.lines == 4,
+  "the mouse over an area: its quest, what's left to do there (" .. tostring(GameTooltip.lines[1]) .. ")")
+lit = onMap(Areas.bright, 1411)
+check(lit and lit.blobs[1] and not lit.blobs[5], "its area lit")
+-- (its edge: the game answers inside it, and draws its edge round it: a few px round the mouse asked too)
+local ex, ey = viewAt(1411, 0.40, 0.33)
+M.at(view, ex - 3, ey)
+M.tick(0.05, 3)
+check(GameTooltip.shown and GameTooltip.lines[1] == "[5] Quest One", "at an area's edge: its quest all the same")
+M.at(view, ex - 30, ey)
+M.tick(0.05, 3)
+check(not (GameTooltip.shown and GameTooltip.lines[1] == "[5] Quest One"), "farther off it: not")
+M.at(view, viewAt(1411, 0.42, 0.33))
+M.tick(0.05, 3)
+dur = onMap(Areas.frames, 1411)
+check(dur and dur.blobs[1] and dur.blobs[3] and dur.blobs[5], "(all of them drawn as before)")
+M.at(view, viewAt(1411, 0.62, 0.52))
+M.tick(0.05, 3)
+check(GameTooltip.lines[1] == "[5] Quest One" and GameTooltip.lines[3] == " " and GameTooltip.lines[4] == "[7] Quest Five"
+  and GameTooltip.lines[5] == "- Thick Yeti Fur: 1/10", "two areas there: both quests")
+lit = onMap(Areas.bright, 1411)
+dur = onMap(Areas.frames, 1411)
+check(lit and lit.blobs[1] and lit.blobs[5] and dur.blobs[1] and dur.blobs[3] and dur.blobs[5], "both lit; and all drawn still, as before")
+-- (as Blizzard's: the objectives the game names for the area, when it names as many as the quest has)
+M.poiIndex[1] = { 1, 2 }
+M.fire("QUEST_LOG_UPDATE")
+M.tick(0.3, 2)
+check(GameTooltip.lines[2] == "- Boars slain: 3/8 (here)", "the area's own objectives, when the game names them (" .. tostring(GameTooltip.lines[2]) .. ")")
+M.poiIndex[1] = nil
+M.at(view, 5, 5)
+M.tick(0.05, 3)
+check(not GameTooltip.shown and #shownOf(Areas.bright) == 0, "off the areas: no tooltip, none lit")
+M.at(view, viewAt(1411, 0.42, 0.33))
+M.tick(0.05, 3)
+QL.closeDetail()
+QL.nav, M.waypoint = nil, nil
+view.scripts.OnMouseDown(view, "LeftButton")
+view.scripts.OnMouseUp(view, "LeftButton")
+M.tick(0.02, 30)
+check(QL.detail == 1 and QL.dpage.shown and QL.nav and QL.nav.id == 1 and M.waypoint,
+  "a click on an area: its quest's page beside the map, and the arrow to it")
+QL.stopNav()
+QL.closeDetail()
+do
+  -- Shift+click on an area: its quest tracked, or not any more; no page, no arrow
+  local was = M.watched[1] ~= nil
+  M.at(view, viewAt(1411, 0.45, 0.50))
+  M.tick(0.05, 3)
+  check(GameTooltip.shown and GameTooltip.lines[1] == "[5] Quest One", "(over Quest One's area)")
+  M.shift = true
+  view.scripts.OnMouseDown(view, "LeftButton")
+  view.scripts.OnMouseUp(view, "LeftButton")
+  M.tick(0.02, 5)
+  check((M.watched[1] ~= nil) == not was and not QL.detail and not QL.nav, "Shift+click on an area: its quest tracked, or not any more (no page, no arrow)")
+  view.scripts.OnMouseDown(view, "LeftButton")
+  view.scripts.OnMouseUp(view, "LeftButton")
+  M.shift = false
+  M.tick(0.02, 5)
+  check((M.watched[1] ~= nil) == was, "again: as it was")
+end
+M.cursor = { 2, 2 }
+M.tick(0.02, 3)
+View.set((dl + dr) / 2, (dt + dbt) / 2, View.fitScale(dl, dt, dr, dbt))
+M.tick(0.02, 3)
+-- Just one: only the area drawn answers
+M.cursor = { 2, 2 }
+M.tick(0.05, 3)
+GussoMapAPI.Set("questAreas", "one")
+M.stQuest = 5
+M.tick(0.05, 2)
+M.at(view, viewAt(1411, 0.42, 0.33))
+M.tick(0.05, 3)
+check(not (GameTooltip.shown and GameTooltip.lines[1] == "[5] Quest One"), "Just one: an area not drawn doesn't answer")
+M.at(view, viewAt(1411, 0.66, 0.58))
+M.tick(0.05, 3)
+check(GameTooltip.shown and GameTooltip.lines[1] == "[7] Quest Five", "the one drawn does")
+GussoMapAPI.Set("questAreas", "all")
+M.stQuest = nil
+M.cursor = { 2, 2 }
+M.tick(0.05, 3)
+table.remove(M.log)
+table.remove(M.onMap[1411])
+M.fire("QUEST_LOG_UPDATE")
+QL.dirty = true
+M.tick(0.6, 2)
+
+---------------------------------------------------------------------------------------------------
+-- the minimap: the same areas, of the zones round you, in strips across its circle (as wide as the
+-- circle there, a hair wider at the corners), moved with you, drawn again only as they change
+---------------------------------------------------------------------------------------------------
+local MMn = Areas.mini
+M.best, M.pos, M.instance = 1411, { 0.5, 0.4 }, false
+M.viewRadius, M.cvars = 200, { rotateMinimap = "0" }
+function GetCVar(n) return M.cvars[n] end
+C_Minimap = { GetViewRadius = function() return M.viewRadius end }
+C_Map.GetMapWorldSize = function(id)   -- (yards: 100000 across the world's map)
+  local r = M.maps[id] and M.maps[id].rect
+  if r then return (r[2] - r[1]) * 100000, (r[4] - r[3]) * 100000 end
+end
+-- (the game's own: nothing, or the lines it's given to say)
+function GameTooltip:SetMinimapMouseover()
+  M.mmTips = (M.mmTips or 0) + 1
+  for _, l in ipairs(M.mmGameLines or {}) do self:AddLine(l) end
+end
+M.buttons = {}
+function IsMouseButtonDown(b) return M.buttons[b] and true or false end
+function GetMouseFoci() return { M.mouseFocus } end
+Minimap = CreateFrame("Minimap", "Minimap", UIParent)
+Minimap:SetSize(198, 198)
+Minimap:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -20)
+-- (as Blizzard's: its mouse-up calls its OnClick by name, which pings: PingLocation, by name)
+M.pinged = 0
+function Minimap:PingLocation() M.pinged = M.pinged + 1 end
+function Minimap:OnClick() self:PingLocation(0, 0) end
+Minimap:SetScript("OnMouseUp", function(self, button) self:OnClick(button) end)
+M.tick(0.02, 2)
+check(MMn.box and MMn.box.shown and MMn.count >= 20 and MMn.count <= 24, "strips across it: " .. MMn.count)
+local inside = true
+for i = 1, MMn.count do
+  local rc = MMn.strips[i].rect
+  for _, c in ipairs({ { rc[1], rc[2] }, { rc[1] + rc[3], rc[2] + rc[4] } }) do
+    if math.sqrt(c[1] ^ 2 + c[2] ^ 2) > 99 + 3.01 then inside = false end
+  end
+end
+check(inside, "none past the circle by more than a hair")
+check(MMn.strips[1].kind == "ScrollFrame" and MMn.strips[1].child, "each a scroll frame: what's in it cut to it")
+local mf = MMn.frames[1][1]
+check(mf and mf.map == 1411 and mf.blobs[1] and mf.blobs[3] and not mf.blobs[2] and mf.fillA == 64 and mf.parent == MMn.strips[1].child,
+  "Durotar's areas in each (the done one not)")
+local ml, mt, mr, mb = Geo.rect(1411)
+local gx, gy = Geo.toWorld(1411, 0.5, 0.4)
+local unit = 99 / 200 * ((0.37 - 0.33) * 100000) / (mr - ml)
+local rc = MMn.strips[1].rect
+local mp = mf.points[1]
+check(mp and mp[2] == MMn.strips[1].child and near(mp[4], (ml - gx) * unit - rc[1], 1e-6) and near(mp[5], -((mt - gy) * unit - rc[2]), 1e-6)
+  and near(mf.w, (mr - ml) * unit, 1e-6), "on Durotar's place round you, at the minimap's scale")
+check(MMn.used == 1, "Durotar's only: the rest far off")
+local mdraws = mf.draws
+M.pos = { 0.51, 0.41 }
+M.tick(0.02, 3)
+gx, gy = Geo.toWorld(1411, 0.51, 0.41)
+mp = mf.points[1]
+check(near(mp[4], (ml - gx) * unit - rc[1], 1e-6) and mf.draws == mdraws, "you move: they move with you, not drawn again")
+M.viewRadius = 100
+M.tick(0.02, 1)
+check(mf.draws > mdraws and near(mf.w, (mr - ml) * unit * 2, 1e-6), "zoomed in: drawn again, twice the size")
+local nn = mf.nones
+M.tick(0.02, 1)
+check(mf.nones == nn + 1, "and once more the next frame, laid out by then")
+M.tick(0.02, 3)
+check(mf.nones == nn + 1, "then not again")
+M.complete[3] = true
+M.fire("QUEST_LOG_UPDATE")
+M.tick(0.02, 2)
+check(mf.blobs[1] and not mf.blobs[3], "a quest done: gone from it")
+M.complete[3] = nil
+M.fire("QUEST_LOG_UPDATE")
+M.tick(0.02, 2)
+GussoMapAPI.Set("questAreas", "one")
+M.stQuest = 3
+M.tick(0.02, 2)
+check(mf.blobs[3] and not mf.blobs[1], "Just one: the one followed")
+M.stQuest = nil
+M.tick(0.02, 2)
+check(not mf.shown and MMn.used == 0, "none followed: none")
+GussoMapAPI.Set("questAreas", "all")
+M.tick(0.02, 2)
+check(mf.shown and mf.blobs[1], "All again")
+M.cvars.rotateMinimap = "1"
+M.tick(0.02, 2)
+check(not MMn.box.shown and not mf.shown, "a minimap that turns: none (an area can't turn)")
+M.cvars.rotateMinimap = "0"
+M.tick(0.02, 2)
+check(MMn.box.shown and mf.shown and mf.blobs[1], "back")
+M.instance = true
+M.tick(0.02, 2)
+check(not MMn.box.shown, "in a dungeon: none")
+M.instance = false
+GussoMapAPI.Set("minimapAreas", false)
+M.tick(0.02, 2)
+check(not MMn.box.shown, "the setting off: none")
+GussoMapAPI.Set("minimapAreas", true)
+M.tick(0.02, 2)
+check(MMn.box.shown and mf.shown, "on again")
+function GetMinimapShape() return "SQUARE" end
+M.tick(0.02, 2)
+check(MMn.count == 1 and near(MMn.strips[1].rect[3], 198, 1e-6) and MMn.frames[1][1].shown, "a square minimap: one strip, the whole of it")
+GetMinimapShape = nil
+M.tick(0.02, 2)
+check(MMn.count >= 20, "round again")
+-- a click on an area on it: the quest's page beside the map (the map opened for it), and the arrow to it;
+-- anywhere else the minimap's own, a ping
+f:Hide()
+QL.closeDetail()
+QL.nav, M.waypoint = nil, nil
+local function clickMinimap(dx, dy, button)
+  local cx, cy = Minimap:GetCenter()
+  M.cursor = { cx + dx, cy + dy }
+  Minimap.scripts.OnMouseUp(Minimap, button or "LeftButton")
+end
+clickMinimap(0, 0)
+M.tick(0.02, 40)
+check(M.pinged == 0 and f:IsShown() and QL.detail == 1 and QL.dpage.shown, "a click on an area on the minimap: its quest's page, the map opened for it (no ping)")
+check(QL.nav and QL.nav.id == 1 and M.waypoint and M.waypoint.uiMapID == 1411, "and the arrow to it")
+clickMinimap(0, 0, "RightButton")
+check(M.pinged == 1, "a right-click there: the minimap's own")
+M.pos = { 0.8, 0.8 }
+M.tick(0.02, 2)
+QL.closeDetail()
+clickMinimap(0, 0)
+check(M.pinged == 2 and QL.detail == nil, "a click where there's no area: the minimap's own")
+-- (where its mouse-up calls its click otherwise, not by name, as Forever's does: the ping it makes taken
+-- for the area's click, no ping; and the button seen coming up over it, the same click)
+M.pos = { 0.51, 0.41 }
+M.tick(0.2, 2)
+local blizzClick = function() Minimap:PingLocation(0, 0) end
+Minimap:SetScript("OnMouseUp", function(self, button) blizzClick(self, button) end)
+f:Hide()
+QL.nav = nil
+local cx0, cy0 = Minimap:GetCenter()
+M.cursor = { cx0, cy0 }
+M.buttons.LeftButton = true
+M.tick(0.02, 1)
+M.buttons.LeftButton = false
+Minimap.scripts.OnMouseUp(Minimap, "LeftButton")
+M.tick(0.02, 40)
+check(M.pinged == 2 and f:IsShown() and QL.detail == 1 and QL.nav and QL.nav.id == 1,
+  "(its click called otherwise: the quest's page and arrow all the same, no ping: " .. M.pinged .. ")")
+M.tick(0.2, 1)
+M.pos = { 0.8, 0.8 }
+M.tick(0.02, 2)
+M.buttons.LeftButton = true
+M.tick(0.02, 1)
+M.buttons.LeftButton = false
+Minimap.scripts.OnMouseUp(Minimap, "LeftButton")
+M.tick(0.02, 2)
+check(M.pinged == 3, "(and where there's no area: its ping)")
+M.pos = { 0.51, 0.41 }
+M.tick(0.2, 2)
+check(GussoMapDB.areasLog == nil, "no log kept of what was found")
+QL.stopNav()
+QL.closeDetail()
+-- the mouse over an area on it: in the minimap's own tooltip, the quests there and what's left to do
+f:Hide()
+M.tick(0.02, 2)
+M.cursor = { cx0, cy0 }
+GameTooltip:SetOwner(UIParent)
+GameTooltip:SetMinimapMouseover()
+check(GameTooltip.shown and GameTooltip.lines[1] == "[5] Quest One" and GameTooltip.lines[2] == "- Boars slain: 3/8"
+  and GameTooltip.lines[3] and GameTooltip.lines[3]:find("Click", 1, true), "the mouse over an area on it: in its tooltip, the quest and what's left to do")
+GameTooltip:Hide()
+-- (its edge: the same, a few px round the mouse asked too)
+M.pos = { 0.6505, 0.41 }   -- (you just past quest 1's area, east of it)
+M.tick(0.02, 2)
+M.cursor = { cx0, cy0 }
+GameTooltip:SetOwner(UIParent)
+GameTooltip:SetMinimapMouseover()
+check(GameTooltip.shown and GameTooltip.lines[1] == "[5] Quest One", "on the minimap, at an area's edge: its quest all the same")
+M.cursor = { cx0 + 30, cy0 }
+GameTooltip:SetOwner(UIParent)
+GameTooltip:SetMinimapMouseover()
+check(GameTooltip.lines[1] ~= "[5] Quest One", "farther off it: not")
+GameTooltip:Hide()
+M.pos = { 0.51, 0.41 }
+M.tick(0.02, 2)
+M.cursor = { cx0, cy0 }
+-- (a strip's frame answering nothing, as one drawn wrong would: the middle strip's asked too)
+local mid
+for i = 1, MMn.count do
+  local rc = MMn.strips[i].rect
+  if not mid and rc[1] <= 0 and rc[1] + rc[3] >= 0 and rc[2] <= 0 and rc[2] + rc[4] >= 0 then mid = i end
+end
+for i = 1, MMn.count do if i ~= mid then MMn.frames[i][1].broken = true end end
+M.cursor = { cx0 - 20, cy0 - 60 }
+GameTooltip:SetOwner(UIParent)
+GameTooltip:SetMinimapMouseover()
+check(GameTooltip.lines[1] == "[5] Quest One", "its strip's frame answering nothing: the middle one's asked too")
+for i = 1, MMn.count do MMn.frames[i][1].broken = nil end
+GameTooltip:Hide()
+-- (a frame drawn while you were elsewhere: drawn again where you are, before it's asked)
+M.pos = { 0.515, 0.415 }
+M.tick(0.02, 3)
+local midFrame = MMn.frames[mid][1]
+local before = midFrame.nones
+M.cursor = { cx0, cy0 }
+GameTooltip:SetOwner(UIParent)
+GameTooltip:SetMinimapMouseover()
+check(GameTooltip.lines[1] == "[5] Quest One" and midFrame.nones > before, "a frame drawn from elsewhere: drawn again before it's asked")
+GameTooltip:Hide()
+-- (the minimap's own tooltip naming the quest there itself: not twice, only the click's hint added)
+do
+  for i = 1, 30 do _G["GameTooltipTextLeft" .. i] = { GetText = function() return GameTooltip.lines and GameTooltip.lines[i] end } end
+  function GameTooltip:GetName() return "GameTooltip" end
+  M.mmGameLines = { "|cffffd100Quest One|r", "- Boars slain: 3/8" }
+  M.cursor = { cx0, cy0 }
+  GameTooltip:SetOwner(UIParent)
+  GameTooltip:SetMinimapMouseover()
+  local tl = table.concat(GameTooltip.lines, "\n")
+  check(GameTooltip.shown and #GameTooltip.lines == 3 and GameTooltip.lines[3]:find("Click", 1, true) and not tl:find("[5] Quest One", 1, true),
+    "the game's own tooltip names the quest: not twice, just the hint\n" .. tl)
+  M.mmGameLines = { "Somebody Else" }
+  GameTooltip:SetOwner(UIParent)
+  GameTooltip:SetMinimapMouseover()
+  check(GameTooltip.lines[1] == "Somebody Else" and GameTooltip.lines[3] == "[5] Quest One", "something else in it: the quest added under it")
+  M.mmGameLines = nil
+  GameTooltip.GetName = nil
+  for i = 1, 30 do _G["GameTooltipTextLeft" .. i] = nil end
+  GameTooltip:Hide()
+end
+-- (the mouse resting over the minimap where nothing's found: nothing noted)
+GussoMapDB.areasLog = nil
+M.pos = { 0.8, 0.8 }
+M.tick(0.02, 3)
+M.cursor = { cx0 + 1, cy0 }
+M.tick(0.1, 9)
+check(GussoMapDB.areasLog == nil, "a rest where nothing's found: no log kept of it")
+GussoMapDB.areasLog = nil
+M.pos = { 0.51, 0.41 }
+M.tick(0.02, 3)
+M.cursor = { cx0, cy0 }
+-- (where the minimap shows no tooltip of its own: ours)
+M.tick(0.1, 4)
+check(GameTooltip.shown and GameTooltip:GetOwner() == Minimap and GameTooltip.lines[1] == "[5] Quest One", "(where it shows none of its own: ours)")
+M.pos = { 0.8, 0.8 }
+M.tick(0.1, 3)
+check(not GameTooltip.shown, "off the areas: gone")
+M.pos = { 0.51, 0.41 }
+M.cursor = { 2, 2 }
+M.tick(0.1, 3)
+if not f:IsShown() then GussoMap_Toggle() end
+M.tick(0.02, 10)
+check(#M.errors == 0, "no errors with the minimap (" .. #M.errors .. ")")
+
+---------------------------------------------------------------------------------------------------
+-- an area in any zone: the game finds the quest under a point only on the map its quest POIs are worked
+-- out for (where you are, or Blizzard's map's), so it's told the map of the frame asked, the frame drawn
+-- again, and told Blizzard's map's again after. You in Durotar; quests in the Barrens, in Elwynn (the
+-- other continent) and in Orgrimmar
+---------------------------------------------------------------------------------------------------
+do
+table.insert(M.log, { title = "Barrens Quest", level = 12, questID = 6 })
+table.insert(M.log, { title = "Elwynn Quest", level = 8, questID = 7 })
+table.insert(M.log, { title = "Orgrimmar Quest", level = 9, questID = 4 })
+table.insert(M.log, { title = "Durotar Errand", level = 6, questID = 3 })
+M.onMap[1413] = { { questID = 6, x = 0.75, y = 0.5 } }   -- (off the middle: a guild mate's badge there)
+M.onMap[1429] = { { questID = 7, x = 0.5, y = 0.5 } }
+M.blobRects[1413] = { [6] = { 0.4, 0.38, 1.0, 0.62 } }
+M.blobRects[1429] = { [7] = { 0.3, 0.3, 0.7, 0.7 } }
+M.boards[6] = { { "Plainstriders: 2/7", false } }
+M.boards[7] = { { "Kobold Candles: 1/8", false } }
+M.boards[4] = { { "Letters: 0/1", false } }
+M.boards[3] = { { "Crates: 1/4", false } }
+M.fire("QUEST_LOG_UPDATE")
+QL.dirty = true
+M.tick(0.6, 2)
+M.best, M.pos = 1411, { 0.51, 0.41 }
+M.poiMap, M.poiComputed = 1411, 1411
+local function fitTo(m)
+  local l, t, r, b = Geo.rect(m)
+  View.set((l + r) / 2, (t + b) / 2, View.fitScale(l, t, r, b))
+  M.tick(0.02, 3)
+end
+local function hover(m, x, y)
+  M.at(view, viewAt(m, x, y))
+  M.tick(0.05, 3)
+  return GameTooltip.shown and GameTooltip.lines[1]
+end
+local function away()
+  M.cursor = { 2, 2 }
+  M.tick(0.1, 8)
+end
+-- another zone, the same continent
+fitTo(1413)
+check(onMap(Areas.frames, 1413) ~= nil, "the Barrens in view: its areas")
+local sets, icons = M.poiSets, M.poiIcons or 0
+check(hover(1413, 0.75, 0.45) == "[12] Barrens Quest" and GameTooltip.lines[2] == "- Plainstriders: 2/7",
+  "you in Durotar, an area in the Barrens: its quest (" .. tostring(GameTooltip.lines[1]) .. ")")
+check(M.poiMap == 1413 and M.poiComputed == 1413 and M.poiSets == sets + 1 and (M.poiIcons or 0) == icons,
+  "the game told to work its quest POIs out for the Barrens, once (as Blizzard's map does: its icons not touched)")
+M.tick(0.1, 12)
+check(M.poiSets == sets + 1 and GameTooltip.shown and GameTooltip.lines[1] == "[12] Barrens Quest", "resting there: not told again")
+-- (Blizzard's quest log tells it where you are again, as your quests change: told the Barrens' again)
+M.poiMap, M.poiComputed = 1411, 1411
+M.fire("QUEST_LOG_UPDATE")
+M.tick(0.1, 4)
+check(GameTooltip.shown and GameTooltip.lines[1] == "[12] Barrens Quest" and M.poiMap == 1413,
+  "told back by Blizzard's quest log: the Barrens' again, the quest still there")
+away()
+check(M.poiMap == 1411 and M.poiComputed == 1411 and M.poiIcons == icons + 1, "the mouse gone a while: where you are again (its icons too)")
+local restored = M.poiSets
+M.tick(0.1, 10)
+check(M.poiSets == restored, "and left so")
+-- where you are: as it is, not told
+fitTo(1411)
+check(hover(1411, 0.42, 0.33) == "[5] Quest One" and M.poiSets == restored, "an area where you are: asked as it is")
+away()
+-- the other continent; a click there, its page and the arrow to it
+fitTo(1429)
+check(hover(1429, 0.5, 0.5) == "[8] Elwynn Quest" and M.poiMap == 1429, "the other continent: its quest (" .. tostring(GameTooltip.lines[1]) .. ")")
+QL.closeDetail()
+QL.nav, M.waypoint = nil, nil
+view.scripts.OnMouseDown(view, "LeftButton")
+view.scripts.OnMouseUp(view, "LeftButton")
+M.tick(0.02, 30)
+check(QL.detail == 7 and QL.dpage.shown and QL.nav and QL.nav.id == 7, "a click on it: its page, and the arrow to it")
+QL.stopNav()
+QL.closeDetail()
+-- Blizzard's map open (on the Barrens): its map's again after
+away()
+fitTo(1429)
+WorldMapFrame = { shown = true, IsShown = function(self) return self.shown end, GetMapID = function() return 1413 end }
+check(hover(1429, 0.55, 0.5) == "[8] Elwynn Quest" and M.poiMap == 1429, "(Blizzard's map open)")
+away()
+check(M.poiMap == 1413, "Blizzard's map open: its map's again after")
+WorldMapFrame = nil
+-- the map closed: where you are again at once
+check(hover(1429, 0.5, 0.5) == "[8] Elwynn Quest" and M.poiMap == 1429, "(over Elwynn's area again)")
+f:Hide()
+check(M.poiMap == 1411, "the map closed: where you are again, at once")
+M.cursor = { 2, 2 }
+GussoMap_Toggle()
+M.tick(0.02, 5)
+-- a city and its zone: Orgrimmar's own area, and Durotar's in Orgrimmar
+fitTo(1411)
+check(hover(1454, 0.2, 0.2) == "[9] Orgrimmar Quest" and M.poiMap == 1454, "Orgrimmar's area: its quest (" .. tostring(GameTooltip.lines[1]) .. ")")
+check(hover(1411, 0.3, 0.05) == "[6] Durotar Errand" and M.poiMap == 1411, "Durotar's area in Orgrimmar: its quest (" .. tostring(GameTooltip.lines[1]) .. ")")
+away()
+-- the game's word that its quest POIs changed, as it was told to: not taken for your quests changing
+fitTo(1413)
+M.poiEcho = true
+local ver = Areas.version
+check(hover(1413, 0.75, 0.45) == "[12] Barrens Quest" and Areas.version == ver, "the game's word as it's told: no more than that")
+M.poiEcho = false
+away()
+-- Just one: the one followed, in another zone
+GussoMapAPI.Set("questAreas", "one")
+M.stQuest = 6
+M.tick(0.05, 3)
+check(onMap(Areas.bright, 1413) ~= nil and hover(1413, 0.75, 0.45) == "[12] Barrens Quest", "Just one: the one followed, in another zone")
+GussoMapAPI.Set("questAreas", "all")
+M.stQuest = nil
+away()
+-- (the game told back at once, Blizzard's quest log told they changed: the quest whose place is nearest)
+M.poiRevert = 1411
+check(hover(1413, 0.755, 0.5) == "[12] Barrens Quest", "the game told back at once: the quest with a place nearest (" .. tostring(GameTooltip.lines[1]) .. ")")
+sets = M.poiSets
+M.tick(0.1, 10)
+check(M.poiSets <= sets + 1, "and not told again and again (" .. (M.poiSets - sets) .. ")")
+check(hover(1413, 0.45, 0.6) ~= "[12] Barrens Quest", "far from its places: not")
+M.poiRevert = nil
+away()
+-- (a game that never answers: asked at its quests' own places, none: the quest with a place nearest. As
+-- it's told, not yet: it might not have worked them out yet, asked again next time)
+Areas.ok = {}
+M.poiDead = true
+fitTo(1429)
+local function rest(m, x, y)
+  hover(m, x, y)
+  M.tick(0.1, 4)
+  return GameTooltip.shown and GameTooltip.lines[1]
+end
+check(hover(1429, 0.505, 0.5) ~= "[8] Elwynn Quest" and Areas.ok[1429] == nil, "(just told: not known yet, nothing guessed)")
+M.tick(0.1, 4)
+check(GameTooltip.shown and GameTooltip.lines[1] == "[8] Elwynn Quest" and Areas.ok[1429] == false,
+  "the game never answering: the quest with a place nearest")
+check(rest(1429, 0.66, 0.66) ~= "[8] Elwynn Quest", "far from its places: not")
+M.poiDead = nil
+check(rest(1429, 0.62, 0.62) == "[8] Elwynn Quest" and Areas.ok[1429] == true, "answering again: its own answer")
+away()
+-- (a game that works them out a moment after it's told: asked again next time, found then)
+M.poiLag = true
+fitTo(1413)
+hover(1413, 0.75, 0.45)
+M.tick(0.1, 4)
+check(GameTooltip.shown and GameTooltip.lines[1] == "[12] Barrens Quest" and M.poiComputed == 1413, "a game a moment late: found the next time")
+M.poiLag = nil
+away()
+-- (resting over a city and its zone, both drawn, nothing under the mouse: the game not told back and
+-- forth; sweeping over it, told at most so often; an area there found all the same)
+local ol, ot, orr, ob = Geo.rect(1454)
+View.set((ol + orr) / 2, (ot + ob) / 2, View.fitScale(ol, ot, orr, ob))
+M.tick(0.02, 3)
+check(onMap(Areas.frames, 1454) and onMap(Areas.frames, 1411), "(Orgrimmar and Durotar drawn)")
+hover(1454, 0.6, 0.95)
+local s0 = M.poiSets
+M.tick(0.1, 15)
+check(M.poiSets - s0 <= 1 and not GameTooltip.shown, "resting over a city, nothing there: not told back and forth (" .. (M.poiSets - s0) .. ")")
+s0 = M.poiSets
+for k = 1, 30 do
+  M.at(view, viewAt(1454, 0.03 * k, 0.95))
+  M.tick(0.034, 1)
+end
+check(M.poiSets - s0 <= 13, "sweeping over it: told at most so often (" .. (M.poiSets - s0) .. ")")
+check(rest(1454, 0.2, 0.2) == "[9] Orgrimmar Quest", "and an area there found all the same")
+away()
+-- the minimap: you in Durotar by the Barrens; an area of the Barrens' on it
+M.pos = { 0.01, 0.923 }
+M.tick(0.3, 3)
+local barr
+for j, sl in ipairs(MMn.slots) do if sl.map == 1413 then barr = j end end
+check(barr and MMn.used >= 2, "on the minimap, the Barrens' areas by you too")
+M.poiMap, M.poiComputed = 1411, 1411
+M.cursor = { cx0 - 60, cy0 }
+GameTooltip:SetOwner(UIParent)
+GameTooltip:SetMinimapMouseover()
+check(GameTooltip.shown and GameTooltip.lines[1] == "[12] Barrens Quest" and M.poiMap == 1413,
+  "an area of the Barrens' on the minimap: its quest (" .. tostring(GameTooltip.lines[1]) .. ")")
+GameTooltip:Hide()
+away()
+check(M.poiMap == 1411, "then where you are again")
+check(GussoMapDB.areasDiag == nil, "no record of it kept")
+-- a quest listed on two zones' maps at one place, where they reach over each other: drawn on the one
+-- whose land it's on whichever is in view (not the first in the zones' order: then drawn on the one
+-- or the other as the map moves, and asked of the wrong one); found at every zoom, in and out, wheeled
+-- there with the mouse on it. You in Elwynn: neither's map the game's quest POIs are for
+local realInfoAt = C_Map.GetMapInfoAtPosition
+C_Map.GetMapInfoAtPosition = function(id, x, y)
+  if id == 1414 and M.landOf then
+    local r = M.maps[1414].rect
+    local m = M.landOf(r[1] + x * (r[2] - r[1]), r[3] + y * (r[4] - r[3]))
+    if m then return C_Map.GetMapInfo(m) end
+  end
+  return realInfoAt(id, x, y)
+end
+M.landOf = function(u, v) if u >= 0.32 and u <= 0.3305 and v >= 0.5 and v <= 0.6 then return 1413 end end
+table.insert(M.log, { title = "Border Quest", level = 13, questID = 8 })
+M.boards[8] = { { "Kodo Bones: 3/10", false } }
+table.insert(M.onMap[1411], { questID = 8, x = 0.0, y = (0.55 - 0.45) / 0.13 })
+M.onMap[1413][#M.onMap[1413] + 1] = { questID = 8, x = 1.0, y = (0.55 - 0.45) / 0.3 }
+M.blobRects[1413][8] = { 0.96, 0.30, 1.0, 0.37 }
+M.blobRects[1411][8] = { 0.0, 0.74, 0.03, 0.80 }
+M.fire("QUEST_LOG_UPDATE")
+M.best = 1429
+M.poiMap, M.poiComputed = 1429, 1429
+local bwx, bwy = Geo.toWorld(1413, 0.985, 0.335)
+local function zoomAt(z)
+  View.set(bwx, bwy, View.fitWorld() * z)
+  M.tick(0.02, 3)
+end
+zoomAt(4)
+check(onMap(Areas.frames, 1411) and onMap(Areas.frames, 1413), "(Durotar and the Barrens in view)")
+check(onMap(Areas.frames, 1413).blobs[8] and not onMap(Areas.frames, 1411).blobs[8],
+  "a quest on two maps at one place: drawn on the one whose land it's on, not the first in order")
+local fails = {}
+for _, z in ipairs({ 2.2, 3, 4, 6, 9, 14, 20, 30, 45, 60 }) do
+  away()
+  zoomAt(z)
+  M.at(view, View.toView(bwx, bwy))
+  M.tick(0.05, 3)
+  if not (GameTooltip.shown and GameTooltip.lines[1] == "[13] Border Quest") then fails[#fails + 1] = z end
+end
+check(#fails == 0, "its area found at every zoom, in and out (not at: " .. table.concat(fails, ", ") .. ")")
+-- (the mouse on it, the wheel turned in and out: found after every step, as the map comes to rest)
+away()
+zoomAt(5)
+M.at(view, View.toView(bwx, bwy))
+M.tick(0.05, 3)
+fails = {}
+for k, d in ipairs({ 1, 1, 1, 1, 1, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 1, 1 }) do
+  view.scripts.OnMouseWheel(view, d)
+  M.tick(0.03, 25)
+  if not (GameTooltip.shown and GameTooltip.lines[1] == "[13] Border Quest") then fails[#fails + 1] = ("%d:%.1f"):format(k, View.zoom()) end
+end
+check(#fails == 0, "the wheel turned in and out over it: found after every step (not at: " .. table.concat(fails, ", ") .. ")")
+-- (and the same, Blizzard's quest log telling the game where you are between the steps)
+fails = {}
+for k, d in ipairs({ 1, 1, -1, -1, -1, 1 }) do
+  M.poiMap, M.poiComputed = 1429, 1429
+  M.fire("QUEST_LOG_UPDATE")
+  view.scripts.OnMouseWheel(view, d)
+  M.tick(0.03, 25)
+  if not (GameTooltip.shown and GameTooltip.lines[1] == "[13] Border Quest") then fails[#fails + 1] = ("%d:%.1f"):format(k, View.zoom()) end
+end
+check(#fails == 0, "told where you are between the steps: found all the same (not at: " .. table.concat(fails, ", ") .. ")")
+away()
+-- an area reaching over its zone's edge, into land the game says is the next zone's (Durotar's, there):
+-- the frame of the zone whose quest has a place near asked too
+M.landOf = function(u, v) if u >= 0.325 and u <= 0.33 and v >= 0.56 and v <= 0.64 then return 1411 end end
+M.fire("QUEST_LOG_UPDATE")
+local qEdge = icon("QuestieFrame9", 6, "monster", 97.5, 46)
+qEdge.UiMapID = 1413
+modules.QuestieMap.questIdFrames[6] = { QuestieFrame9 = "QuestieFrame9" }
+M.poiMap, M.poiComputed = 1429, 1429
+local cwx, cwy = Geo.toWorld(1413, 0.98, 0.47)
+View.set(cwx, cwy, View.fitWorld() * 14)
+M.tick(0.02, 3)
+local cvx, cvy = View.toView(cwx, cwy)
+M.at(view, cvx, cvy)
+M.tick(0.05, 3)
+check(GameTooltip.shown and GameTooltip.lines[1] == "[12] Barrens Quest" and M.poiMap == 1413,
+  "an area over its zone's edge, on the next zone's land: found (" .. tostring(GameTooltip.lines[1]) .. ")")
+local s1 = M.poiSets
+M.at(view, cvx + 3, cvy)
+M.tick(0.05, 3)
+check(GameTooltip.lines[1] == "[12] Barrens Quest" and M.poiSets == s1, "moved on it, the game's quest POIs the Barrens' already: not told again")
+-- (resting by a quest's place where the game finds nothing: nothing noted)
+GussoMapDB.areasMapLog = nil
+M.poiDead = true
+M.at(view, cvx - 6, cvy)
+M.tick(0.1, 10)
+check(GussoMapDB.areasMapLog == nil, "a rest by a quest's place, nothing found: no log kept of it")
+M.poiDead = nil
+away()
+modules.QuestieMap.questIdFrames[6] = nil
+M.landOf = nil
+C_Map.GetMapInfoAtPosition = realInfoAt
+table.remove(M.log)
+table.remove(M.onMap[1411])
+M.blobRects[1411][8] = nil
+M.best = 1411
+M.poiMap, M.poiComputed = 1411, 1411
+
+end
+
+-- (back as they were)
+for _ = 1, 4 do table.remove(M.log) end
+M.onMap[1413], M.onMap[1429], M.blobRects[1413], M.blobRects[1429] = nil, nil, nil, nil
+M.pos = { 0.51, 0.41 }
+M.fire("QUEST_LOG_UPDATE")
+QL.dirty = true
+M.tick(0.6, 2)
+check(#M.errors == 0, "no errors in any zone (" .. #M.errors .. ")")
+
+---------------------------------------------------------------------------------------------------
+-- up close: the minimap's tiles; and nothing broke
+---------------------------------------------------------------------------------------------------
+for _ = 1, 14 do view.scripts.OnMouseWheel(view, 1) M.tick(0.02, 5) end
+M.tick(0.02, 30)
+check(ns.View.zoom() > 20, ("zoomed far in: %.1f"):format(ns.View.zoom()))
+check(#M.errors == 0, "no errors at all (" .. #M.errors .. ")")
+print(("%d passed, %d failed"):format(pass, fail))
+os.exit(fail == 0 and 0 or 1)

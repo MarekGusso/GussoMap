@@ -1,0 +1,50 @@
+# Gusso Map
+
+The world map of WoW: Forever, seamless, in a window of its own. Zoom from the whole world into a zone and on into the next without the map ever switching. **M** opens it; Blizzard's map with your quest log stays on **L**.
+
+It never touches Blizzard's map, so it can't cause "Interface action failed" there, and it opens at once: art loads only for what's in view.
+
+## Features
+
+- **One seamless map** – the world, the continents, every zone and city. Unexplored areas shown, dimmed or hidden. Terrain from the minimap and cave maps when you zoom far in.
+- **Your quests' areas** – where to kill, loot or use things for each quest, shaded as on Blizzard's map, and on the minimap too. Point at an area for its quest and what's left to do there, click it for the quest's page and the arrow to it; point at a quest in the list or at its icon and its area lights up. On the minimap, point at an area for its quest, click it for the quest's page and the arrow to it.
+- **Quests from every zone** (with Questie) – what to pick up, your objectives, where to turn in, with Questie's own tooltips.
+- **Your quest list beside the map** – quest pages with objectives and rewards; track, navigate (the game's waypoint and arrow), share, link and abandon; Shift+click a quest – in the list, or its area or icon on the map – to track it or stop tracking it (with the chat line open: its link, as in Blizzard's quest log); completed quests grouped by where they're turned in; quest items you can buy at the auction house; search by quest, item, zone or NPC.
+- **Dungeons and raids** – entrances with their level ranges. Click one for its map with the bosses, their loot and the dungeon's quests. Inside a dungeon the map shows the floor you're on and the bosses killed this run.
+- **Flight masters** – the ones you know in colour. Click one, then another: the route and the flight time.
+- **Boats and zeppelins** – where they go, and their routes. Click one to jump to the other end.
+- **Townsfolk** – vendors, repairs, innkeepers, bankers, mailboxes, auctioneers, stable masters, trainers, spirit healers and rare mobs (from Questie's database).
+- **Library books** – where each one lies (from Questie's database): bright the ones still to find, dim the ones you have or have taken in. Point at one for the book and your librarian, click it for the arrow to it.
+- **Herbs, ore, fishing spots** (with GatherMate2) – the nodes GatherMate2 shows on Blizzard's map, as you've set it up there: by default your own professions'.
+- **Guild and friends** – who's online, and where. Your location is shared with your guild and your friends who use Gusso Map or OpenMap - never with anyone else, and never from a dungeon, raid or battleground (you can turn it off in the settings).
+- **Pins, waypoints and search** – Ctrl+click for a pin, click it for the game's waypoint; search for zones, dungeons and flight masters; the arrow in the title bar finds you.
+- **Settings** – the gear in the map's title bar, or `/gmap settings`.
+
+## Optional addons
+
+Gusso Map works on its own. With these it shows more:
+
+- **Questie** – quests on the map, townsfolk, rare mobs, library books
+- **HandyNotes** – its plugins' icons, with their own tooltips
+- **GatherMate2** – herbs, ore and fishing spots, with its own icons
+- **ForeverDungeonJournal** – bosses, loot and quests in dungeons, and the maps of Forever's new dungeons
+
+## Commands
+
+- `/gmap` – open or close the map
+- `/gmap me` – the map on you, and a ping where you are (the arrow in the map's title bar does the same)
+- `/gmap settings` – the settings
+- `/gmap m` – whether M opens this map or Blizzard's
+- `/gmap reset` – the window back in the middle of the screen
+- `/gmap pins`, `/gmap clearpins` – your pins
+
+## Credits
+
+- Map data (places, flight paths, dungeon maps and bosses, minimap tiles and caves, zone masks): [OpenMap](https://github.com/openmap-world/openmap), MIT License – see `OpenMapData/LICENSE.txt`.
+- The map art is Blizzard's, from the game itself.
+- The maps of Forever's new dungeons are ForeverDungeonJournal's, shown when it's installed; they aren't part of Gusso Map.
+- Where the library books are, and the townsfolk, come from Questie's database (QuestieDB), read while the game runs; GatherMate2's nodes and icons are its own, shown when it's installed. None of it is part of Gusso Map.
+
+## License
+
+MIT – see `LICENSE.txt`.
