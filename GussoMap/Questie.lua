@@ -296,7 +296,9 @@ end
 
 ---------------------------------------------------------------------------------------------------
 -- GatherMate2's nodes: herbs, ore, fishing spots ... the kinds it shows on Blizzard's map, as its own
--- settings have it (by default your professions'), its icons at its size and alpha; each zone's in view
+-- settings have it (by default your professions'), its icons at its size and alpha; each zone's in view.
+-- Zoomed out, a kind's nodes near one another show as one icon (its tooltip counts them); zoomed in,
+-- each on its own
 ---------------------------------------------------------------------------------------------------
 local G = { cache = {} }
 ns.GatherIcons = G
@@ -353,32 +355,85 @@ do
     return out
   end
 
-  -- the names there, in GatherMate2's colour for each kind (as its own tooltip has them)
+  local CLUSTER = 32   -- px on the screen: a kind's nodes this near the first of them show as one icon
+
+  -- the nodes as icons: a kind's nodes within r (world units) of the first one found there as one, where
+  -- they are on average, with the icon of the most of them; names: how many of each
+  local function grouped(nodes, r)
+    local out, grid, none = {}, {}, {}
+    local r2 = r * r
+    for _, nd in ipairs(nodes) do
+      local cx, cy = math.floor(nd.wx / r), math.floor(nd.wy / r)
+      local into
+      for dx = -1, 1 do
+        for dy = -1, 1 do
+          for _, g in ipairs(not into and grid[(cx + dx) * 4194304 + cy + dy] or none) do
+            if g.kind == nd.kind and (g.lx - nd.wx) ^ 2 + (g.ly - nd.wy) ^ 2 <= r2 then
+              into = g
+              break
+            end
+          end
+        end
+      end
+      if not into then
+        into = { lx = nd.wx, ly = nd.wy, sx = 0, sy = 0, n = 0, kind = nd.kind, names = {}, texOf = {}, size = nd.size, a = nd.a }
+        local key = cx * 4194304 + cy
+        grid[key] = grid[key] or {}
+        table.insert(grid[key], into)
+        out[#out + 1] = into
+      end
+      into.n = into.n + 1
+      into.sx, into.sy = into.sx + nd.wx, into.sy + nd.wy
+      local name = nd.name or nd.kind
+      into.names[name] = (into.names[name] or 0) + 1
+      into.texOf[name] = nd.tex
+    end
+    for _, g in ipairs(out) do
+      g.wx, g.wy = g.sx / g.n, g.sy / g.n
+      local best, most = nil, 0
+      for name, k in pairs(g.names) do
+        if k > most or (k == most and name < best) then best, most = name, k end
+      end
+      g.tex = g.texOf[best]
+      if g.n > 1 then g.size = g.size * 1.2 end
+    end
+    return out
+  end
+
+  -- the names there, how many of each, in GatherMate2's colour for each kind (as its own tooltip has them)
   local function gatherTip(set, items, tip)
     local gm = G.addon()
     local colors = gm and gm.db.profile.trackColors
-    local seen, order = {}, {}
+    local seen, order, many = {}, {}, false
     for _, it in ipairs(items) do
-      local name = it.name or it.kind
-      local key = it.kind .. "|" .. tostring(name)
-      if not seen[key] then
-        seen[key] = { it = it, name = name, n = 0 }
-        order[#order + 1] = seen[key]
+      many = many or (it.n or 1) > 1
+      for name, n in pairs(it.names or {}) do
+        local key = it.kind .. "|" .. name
+        if not seen[key] then
+          seen[key] = { kind = it.kind, name = name, n = 0 }
+          order[#order + 1] = seen[key]
+        end
+        seen[key].n = seen[key].n + n
       end
-      seen[key].n = seen[key].n + 1
     end
+    table.sort(order, function(a, b)
+      if a.n ~= b.n then return a.n > b.n end
+      return a.name < b.name
+    end)
     for i, e in ipairs(order) do
       if i > 8 then break end
-      local c = type(colors) == "table" and colors[e.it.kind]
+      local c = type(colors) == "table" and colors[e.kind]
       if type(c) ~= "table" then c = {} end
       tip:AddLine(e.name .. (e.n > 1 and (" (" .. e.n .. ")") or ""), tonumber(c.Red) or 1, tonumber(c.Green) or 0.82, tonumber(c.Blue) or 0)
     end
+    if many then tip:AddLine("Zoom in to see each one", 0.6, 0.8, 1) end
   end
 
   G.set = Marks.new("gathermate", { level = 15, minZoom = FROM, hit = 7, tip = gatherTip })
 
-  -- the zones in view (and a bit round them), each read once; again after its nodes or settings change
-  local zonesNow, sig = {}, nil
+  -- the zones in view (and a bit round them), each read once; again after its nodes or settings change.
+  -- Grouped anew as the zoom passes each step (the near enough doubles at each)
+  local zonesNow, sig, near = {}, nil, nil
   function G.rebuild(force)
     local db = ns.db()
     local gm = db and db.gathermate and G.addon()
@@ -408,13 +463,15 @@ do
     for id in pairs(zonesNow) do
       if not want[id] then changed = true end
     end
+    local step = 2 ^ math.floor(math.log(CLUSTER / V.s) / math.log(2))
+    if step ~= near then changed = true end
     if not changed then return end
-    zonesNow = want
-    local items = {}
+    zonesNow, near = want, step
+    local nodes = {}
     for id in pairs(want) do
-      for _, it in ipairs(G.cache[id]) do items[#items + 1] = it end
+      for _, nd in ipairs(G.cache[id]) do nodes[#nodes + 1] = nd end
     end
-    Marks.setItems(G.set, items)
+    Marks.setItems(G.set, grouped(nodes, step))
   end
 
   -- read again once a node's found or taken off, an import's done, or its settings, your professions or

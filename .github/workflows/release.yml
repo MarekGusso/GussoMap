@@ -2,13 +2,17 @@ name: Release
 
 # A tag v<version> (the version in GussoMap.toc and GussoMap.lua): tested, packaged, uploaded to
 # CurseForge (WoW Forever) with that version's section of CHANGELOG.md, and put on GitHub as a
-# release. Done: a tag cf/<version> marks it.
+# release. Done: a tag cf/<version> marks it. Failed: the log on the branch ci-log.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: write
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   release:
@@ -19,38 +23,46 @@ jobs:
       - name: Version
         id: v
         run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          TOC=$(sed -n 's/^## Version:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r')
-          CODE=$(sed -n 's/^local VERSION = "\(.*\)"$/\1/p' GussoMap/GussoMap.lua)
-          if [ "$VERSION" != "$TOC" ] || [ "$VERSION" != "$CODE" ]; then
-            echo "::error::Tag $VERSION, GussoMap.toc $TOC, GussoMap.lua $CODE: they must be the same"
-            exit 1
-          fi
-          INTERFACE=$(sed -n 's/^## Interface:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r ' | cut -d, -f1)
-          PROJECT=$(sed -n 's/^## X-Curse-Project-ID:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r ')
-          case "$VERSION" in *alpha*) TYPE=alpha ;; *beta*) TYPE=beta ;; *) TYPE=release ;; esac
           {
-            echo "version=$VERSION"
-            echo "game=$((INTERFACE / 10000)).$(( (INTERFACE / 100) % 100 )).$((INTERFACE % 100))"
-            echo "project=$PROJECT"
-            echo "type=$TYPE"
-          } >> "$GITHUB_OUTPUT"
+            VERSION="${GITHUB_REF_NAME#v}"
+            TOC=$(sed -n 's/^## Version:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r')
+            CODE=$(sed -n 's/^local VERSION = "\(.*\)"$/\1/p' GussoMap/GussoMap.lua)
+            if [ "$VERSION" != "$TOC" ] || [ "$VERSION" != "$CODE" ]; then
+              echo "::error::Tag $VERSION, GussoMap.toc $TOC, GussoMap.lua $CODE: they must be the same"
+              exit 1
+            fi
+            INTERFACE=$(sed -n 's/^## Interface:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r ' | cut -d, -f1)
+            PROJECT=$(sed -n 's/^## X-Curse-Project-ID:[[:space:]]*//p' GussoMap/GussoMap.toc | tr -d '\r ')
+            case "$VERSION" in *alpha*) TYPE=alpha ;; *beta*) TYPE=beta ;; *) TYPE=release ;; esac
+            GAME="$((INTERFACE / 10000)).$(( (INTERFACE / 100) % 100 )).$((INTERFACE % 100))"
+            echo "Gusso Map $VERSION ($TYPE) for $GAME, CurseForge project $PROJECT"
+            {
+              echo "version=$VERSION"
+              echo "game=$GAME"
+              echo "project=$PROJECT"
+              echo "type=$TYPE"
+            } >> "$GITHUB_OUTPUT"
+          } 2>&1 | tee -a release.log
 
       - name: Tests
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq lua5.1
-          lua5.1 gmap_test/test_map.lua GussoMap
-          lua5.1 gmap_test/test_mods.lua GussoMap
+          {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq lua5.1 > /dev/null
+            lua5.1 gmap_test/test_map.lua GussoMap
+            lua5.1 gmap_test/test_mods.lua GussoMap
+          } 2>&1 | tee -a release.log
 
       - name: Package
         run: |
-          zip -qr -X "GussoMap-${{ steps.v.outputs.version }}.zip" GussoMap
-          awk -v v="${{ steps.v.outputs.version }}" '/^## / { if (on) exit; on = ($2 == v); next } on' CHANGELOG.md > changelog.md
-          if ! grep -q '[^[:space:]]' changelog.md; then
-            echo "::error::No section '## ${{ steps.v.outputs.version }}' in CHANGELOG.md"
-            exit 1
-          fi
+          {
+            zip -qr -X "GussoMap-${{ steps.v.outputs.version }}.zip" GussoMap
+            awk -v v="${{ steps.v.outputs.version }}" '/^## / { if (on) exit; on = ($2 == v); next } on' CHANGELOG.md > changelog.md
+            if ! grep -q '[^[:space:]]' changelog.md; then
+              echo "::error::No section '## ${{ steps.v.outputs.version }}' in CHANGELOG.md"
+              exit 1
+            fi
+          } 2>&1 | tee -a release.log
 
       - name: Upload to CurseForge
         env:
@@ -61,16 +73,32 @@ jobs:
           TYPE: ${{ steps.v.outputs.type }}
           ZIP: GussoMap-${{ steps.v.outputs.version }}.zip
           CHANGELOG: changelog.md
-        run: python3 .github/upload_curseforge.py
+        run: python3 .github/upload_curseforge.py 2>&1 | tee -a release.log
 
       - name: GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" "GussoMap-${{ steps.v.outputs.version }}.zip" \
-            --title "Gusso Map ${{ steps.v.outputs.version }}" --notes-file changelog.md
+            --title "Gusso Map ${{ steps.v.outputs.version }}" --notes-file changelog.md 2>&1 | tee -a release.log
 
       - name: Mark it uploaded
         run: |
           git tag "cf/${{ steps.v.outputs.version }}" "$GITHUB_SHA"
           git push origin "cf/${{ steps.v.outputs.version }}"
+
+      - name: Leave the log of a failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/report && cd /tmp/report
+          git init -q
+          {
+            echo "$GITHUB_REF_NAME failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            tail -n 200 "$GITHUB_WORKSPACE/release.log" 2>/dev/null || echo "(no log)"
+          } > release.log
+          git add release.log
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" commit -qm "Release log: $GITHUB_REF_NAME"
+          git push -fq "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/ci-log

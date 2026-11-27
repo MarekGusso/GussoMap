@@ -114,7 +114,7 @@ local GM = {
   nodeIDReplacementMap = { [299] = 202 },
   phasing = {},
   nodes = { ["Herb Gathering"] = { [1411] = { [gmLoc(0.20, 0.85)] = 401 } },
-    Mining = { [1411] = { [gmLoc(0.30, 0.70)] = 201, [gmLoc(0.3005, 0.7005)] = 201 } } },
+    Mining = { [1411] = { [gmLoc(0.30, 0.70)] = 201, [gmLoc(0.31, 0.71)] = 201 } } },
   names = { ["Herb Gathering"] = { [401] = "Peacebloom" }, Mining = { [201] = "Copper Vein", [202] = "Tin Vein" } },
   shown = { ["Herb Gathering"] = false, Mining = true },
   Visible = {},
@@ -433,29 +433,43 @@ M.at(view, 5, 5)
 M.tick(0.05, 3)
 check(hnLeave == 1, "and its leave")
 
--- GatherMate2: the kinds it shows on Blizzard's map (mining here, herbs not), its icons, size and alpha
+-- GatherMate2: the kinds it shows on Blizzard's map (mining here, herbs not), its icons and alpha; zoomed
+-- out, a kind's nodes near one another as one icon, zoomed in each on its own
 do
   local GM, GMDisplay = M.GM, M.GMDisplay
   local gs = setAt("gathermate")
-  check(#gs.items == 2 and active("gathermate") == 2, "GatherMate2's two copper veins on the map, the herb it hides not (" .. #gs.items .. ")")
+  check(#gs.items == 1 and gs.items[1].n == 2 and active("gathermate") == 1,
+    "the two copper veins near each other: one icon, the herb GatherMate2 hides not (" .. #gs.items .. ")")
   local vein = gs.items[1]
-  check(vein.tex:find("copper", 1, true) and vein.size == 12 and near(vein.a, 0.9), "its own icon, size and alpha")
+  check(vein.tex:find("copper", 1, true) and vein.size > 12 and near(vein.a, 0.9), "its own icon and alpha, a little bigger for the two")
   M.at(view, vein.px, vein.py)
   M.tick(0.05, 3)
-  check(GameTooltip.shown and GameTooltip.lines[1] == "Copper Vein (2)", "pointed at: what's there, as one line for the two (" .. tostring(GameTooltip.lines[1]) .. ")")
+  check(GameTooltip.shown and GameTooltip.lines[1] == "Copper Vein (2)" and (GameTooltip.lines[2] or ""):find("Zoom in", 1, true),
+    "pointed at: what's there, counted, and that zooming in shows each (" .. tostring(GameTooltip.lines[1]) .. ")")
   M.at(view, 5, 5)
   M.tick(0.05, 3)
+  -- (zoomed in on them: each on its own, where it is; out again: one)
+  local V = ns.V
+  local was = { V.cx, V.cy, V.s }
+  ns.View.set(vein.wx, vein.wy, V.s * 8)
+  M.tick(0.5, 2)
+  local single = #gs.items == 2
+  for _, it in ipairs(gs.items) do single = single and it.n == 1 and it.size == 12 end
+  check(single, "zoomed in: each vein on its own, at its own size (" .. #gs.items .. ")")
+  ns.View.set(was[1], was[2], was[3])
+  M.tick(0.5, 2)
+  check(#gs.items == 1 and gs.items[1].n == 2, "zoomed out again: one icon")
   -- (herbs shown too now: its own maps redrawn, and so this one)
   GM.shown["Herb Gathering"] = true
   GMDisplay:UpdateMaps()
   M.tick(0.5, 2)
-  check(#gs.items == 3, "herbs shown in GatherMate2 too: the peacebloom as well")
+  check(#gs.items == 2, "herbs shown in GatherMate2 too: the peacebloom as well")
   -- (a node found)
-  GM:AddNode(1411, 0.33, 0.75, "Mining", 299)
+  GM:AddNode(1411, 0.45, 0.30, "Mining", 299)
   M.tick(0.5, 2)
   local tin
-  for _, it in ipairs(gs.items) do if it.name == "Tin Vein" then tin = it end end
-  check(#gs.items == 4 and tin and tin.tex:find("tin", 1, true), "a node it finds: on the map too, its id as GatherMate2 replaces it")
+  for _, it in ipairs(gs.items) do if it.names["Tin Vein"] then tin = it end end
+  check(#gs.items == 3 and tin and tin.tex:find("tin", 1, true), "a node it finds: on the map too, its id as GatherMate2 replaces it")
   -- (its world map off: none)
   GM.db.profile.showWorldMap = false
   GMDisplay:UpdateMaps()
@@ -464,12 +478,12 @@ do
   GM.db.profile.showWorldMap = true
   GMDisplay:UpdateMaps()
   M.tick(0.5, 2)
-  check(#gs.items == 4, "and back")
+  check(#gs.items == 3, "and back")
   GussoMapAPI.Set("gathermate", false)
   check(#gs.items == 0, "the setting off: gone")
   GussoMapAPI.Set("gathermate", true)
   M.tick(0.5, 2)
-  check(#gs.items == 4, "on again: back")
+  check(#gs.items == 3, "on again: back")
 end
 
 -- the library books, from Questie's database: still to find bright; the arrow to one by a click

@@ -15,7 +15,7 @@ It never touches Blizzard's map, so it can't cause "Interface action failed" the
 - **Boats and zeppelins** – where they go, and their routes. Click one to jump to the other end.
 - **Townsfolk** – vendors, repairs, innkeepers, bankers, mailboxes, auctioneers, stable masters, trainers, spirit healers and rare mobs (from Questie's database).
 - **Library books** – where each one lies (from Questie's database): bright the ones still to find, dim the ones you have or have taken in. Point at one for the book and your librarian, click it for the arrow to it.
-- **Herbs, ore, fishing spots** (with GatherMate2) – the nodes GatherMate2 shows on Blizzard's map, as you've set it up there: by default your own professions'.
+- **Herbs, ore, fishing spots** (with GatherMate2) – the nodes GatherMate2 shows on Blizzard's map, as you've set it up there: by default your own professions'. Zoomed out, a kind's nodes near one another are one icon; zoom in for each one.
 - **Guild and friends** – who's online, and where. Your location is shared with your guild and your friends who use Gusso Map or OpenMap - never with anyone else, and never from a dungeon, raid or battleground (you can turn it off in the settings).
 - **Pins, waypoints and search** – Ctrl+click for a pin, click it for the game's waypoint; search for zones, dungeons and flight masters; the arrow in the title bar finds you.
 - **Settings** – the gear in the map's title bar, or `/gmap settings`.

@@ -2,6 +2,10 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.10.2
+
+- GatherMate2 nodes: zoomed out, a kind's nodes near one another show as one icon, so the map stays readable; its tooltip counts them, and zooming in shows each one.
+
 ## 2.10.1
 
 First release.
