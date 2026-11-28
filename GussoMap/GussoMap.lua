@@ -21,7 +21,7 @@
 -- quests beside the map), Social.lua (guild and friends), Search.lua, Settings.lua.
 
 local ADDON_NAME, ns = ...
-local VERSION = "2.12.0"
+local VERSION = "2.12.1"
 
 local WORLD = 947
 local MEDIA = "Interface\\AddOns\\GussoMap\\Media\\"
@@ -1324,6 +1324,12 @@ function Over.layoutUnits()
   end
 end
 
+-- the waypoint on a place already ringed gold (the quest navigated to, Quests.lua): no pin over the ring
+function Over.ringed(wp)
+  local f = Over.ringedBy
+  return f ~= nil and f(wp.wx, wp.wy) == true
+end
+
 function Over.updateWaypoint()
   Over.wpPoint = nil
   local point = C_Map and C_Map.GetUserWaypoint and call(C_Map.GetUserWaypoint)
@@ -1370,7 +1376,7 @@ function Over.layoutPins()
   end
   for i = #DB.pins + 1, #Over.pinTex do Over.pinTex[i]:Hide() end
   local w = Over.wp
-  if wp and not wpOnPin then
+  if wp and not wpOnPin and not Over.ringed(wp) then
     local px, py = View.toView(wp.wx, wp.wy)
     if inside(px, py, PIN_SIZE) then
       local atlas = wp.tracked and "Waypoint-MapPin-Tracked" or "Waypoint-MapPin-Untracked"

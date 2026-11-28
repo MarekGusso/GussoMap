@@ -611,7 +611,16 @@ function Q.ringNav(force)
     navKey = key
     Marks.setItems(Q.navRing, items)
     Marks.setItems(Q.navIcon, icons)
+    if Over.wp then Over.layoutPins() end   -- (the waypoint's pin: not over a ring)
   end
+end
+
+-- a place on the ring: the waypoint there needs no pin of its own
+Over.ringedBy = function(wx, wy)
+  for _, it in ipairs(Q.navRing.items) do
+    if math.abs(it.wx - wx) < 0.05 and math.abs(it.wy - wy) < 0.05 then return true end
+  end
+  return false
 end
 
 ---------------------------------------------------------------------------------------------------

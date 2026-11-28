@@ -2,6 +2,10 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.12.1
+
+- The quest you navigate to: no waypoint pin over its gold ring – the ring shows the place. A waypoint anywhere else keeps its pin.
+
 ## 2.12.0
 
 - Quests Questie shows nothing for – its objective icons turned off in its settings, a quest it doesn't know, an objective it can't place, an icon it hides – now show where the game has them, as on Blizzard's map: its own quest marker (a ? where to hand it in), the quest's page opens the map there instead of the quest log's zone, and Navigate uses the game's own arrow. A quest in a dungeon: at its entrance. A setting.
