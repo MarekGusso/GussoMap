@@ -2273,6 +2273,21 @@ do
   tl = table.concat(GameTooltip.lines, "\n")
   check(GameTooltip.shown and #GameTooltip.lines == 2 and GameTooltip.lines[2]:find("Click", 1, true) and not tl:find("[5] Quest One", 1, true),
     "the game's own tooltip, title and objectives in one line: not twice, just the hint\n" .. tl)
+  -- (as the game writes it there: its own line breaks, |n)
+  M.mmGameLines = { "|cffffd100Quest One|r|n- Boars slain: 3/8" }
+  GameTooltip:SetOwner(UIParent)
+  GameTooltip:SetMinimapMouseover()
+  tl = table.concat(GameTooltip.lines, "\n")
+  check(#GameTooltip.lines == 2 and GameTooltip.lines[2]:find("Click", 1, true), "the game's |n line breaks: not twice\n" .. tl)
+  -- (its words kept from addons, secret: the game's own names the quests there, only the hint)
+  local realLeft1 = _G.GameTooltipTextLeft1
+  _G.GameTooltipTextLeft1 = { GetText = function() return setmetatable({}, { __secret = true }) end }
+  M.mmGameLines = { "(secret)" }
+  GameTooltip:SetOwner(UIParent)
+  GameTooltip:SetMinimapMouseover()
+  tl = table.concat(GameTooltip.lines, "\n")
+  check(#GameTooltip.lines == 2 and GameTooltip.lines[2]:find("Click", 1, true), "its words secret: the game's own names them, only the hint\n" .. tl)
+  _G.GameTooltipTextLeft1 = realLeft1
   M.mmGameLines = { "Somebody Else" }
   GameTooltip:SetOwner(UIParent)
   GameTooltip:SetMinimapMouseover()
