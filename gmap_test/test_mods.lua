@@ -1344,6 +1344,58 @@ check(#M.errors == 0, "no errors (" .. #M.errors .. ")")
 end
 
 ---------------------------------------------------------------------------------------------------
+-- your corpse while you're dead: where the game has it, with Blizzard's mark for it, at every zoom;
+-- out of the view an arrow at the edge to it; pointed at, what it is
+---------------------------------------------------------------------------------------------------
+do
+local cset = setAt("corpse")
+M.tick(0.1, 2)
+check(cset and #cset.items == 0, "alive: no corpse")
+M.corpse = { m = 1411, x = 0.45, y = 0.55 }
+C_DeathInfo = { GetCorpseMapPosition = function(m)
+  local c = M.corpse
+  if c and c.m == m then return CreateVector2D(c.x, c.y) end
+end }
+M.fire("PLAYER_DEAD")
+M.tick(0.1, 2)
+local cwx, cwy = ns.Geo.toWorld(1411, 0.45, 0.55)
+check(#cset.items == 1 and near(cset.items[1].wx, cwx) and near(cset.items[1].wy, cwy) and cset.items[1].tex == "Interface\\Minimap\\POIIcons"
+  and cset.items[1].coords and cset.items[1].coords[1] == 0.56640625, "dead: your corpse where the game has it, with Blizzard's mark")
+check(cset.minZoom == 0 and cset.level >= 28, "at every zoom, over the rest")
+-- (in another zone of the continent: found on the continent's map)
+M.corpse = { m = 1414, x = 0.40, y = 0.80 }
+M.fire("PLAYER_ALIVE")
+M.tick(0.1, 2)
+local kx, ky = ns.Geo.toWorld(1414, 0.40, 0.80)
+check(#cset.items == 1 and near(cset.items[1].wx, kx) and near(cset.items[1].wy, ky), "in another zone: found on the continent's map")
+-- out of the view: an arrow at the edge to it; in view: the mark, no arrow
+ns.View.glide(q1.wx, q1.wy, ns.View.fitWorld() * 8)
+M.tick(0.05, 40)
+local px, py = ns.View.toView(kx, ky)
+local edge = ns.Over.edges.corpse
+check(edge and edge.on and #cset.active == 0, ("out of the view (%.0f, %.0f): an arrow at its edge"):format(px, py))
+ns.View.glide(kx, ky, ns.View.fitWorld() * 8)
+M.tick(0.05, 40)
+check(not edge.on and #cset.active == 1, "in view: its mark, no arrow")
+ns.View.glide(kx, ky, ns.View.fitWorld() * 1.0)
+M.tick(0.05, 40)
+check(#cset.active == 1, "zoomed all the way out: still there")
+local it = cset.active[1]
+local s2, found = ns.Marks.at(it.px, it.py)
+check(s2 == cset, "the mouse over it: it")
+GameTooltip:SetOwner(view)
+cset.tip(cset, found, GameTooltip)
+check(GameTooltip.lines[1]:find("corpse", 1, true), "pointed at: your corpse (" .. tostring(GameTooltip.lines[1]) .. ")")
+-- alive again: gone
+M.corpse = nil
+M.fire("PLAYER_UNGHOST")
+M.tick(0.1, 2)
+check(#cset.items == 0 and not edge.on, "alive again: gone, the arrow too")
+C_DeathInfo = nil
+check(#M.errors == 0, "no errors (" .. #M.errors .. ")")
+end
+
+---------------------------------------------------------------------------------------------------
 -- search
 ---------------------------------------------------------------------------------------------------
 local F = ns.Search

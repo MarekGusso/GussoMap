@@ -2,6 +2,10 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.13.0
+
+- Your corpse while you're dead: on the map where the game has it, with Blizzard's own mark, at any zoom; out of view, an arrow at the map's edge points to it. Point at it for how far it is.
+
 ## 2.12.1
 
 - The quest you navigate to: no waypoint pin over its gold ring – the ring shows the place. A waypoint anywhere else keeps its pin.

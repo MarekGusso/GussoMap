@@ -21,7 +21,7 @@
 -- quests beside the map), Social.lua (guild and friends), Search.lua, Settings.lua.
 
 local ADDON_NAME, ns = ...
-local VERSION = "2.12.1"
+local VERSION = "2.13.0"
 
 local WORLD = 947
 local MEDIA = "Interface\\AddOns\\GussoMap\\Media\\"
@@ -1230,6 +1230,96 @@ function Over.startPing(wx, wy)
   Over.pingPoint = wx and { wx, wy } or nil
 end
 
+---------------------------------------------------------------------------------------------------
+-- your corpse, while you're dead (a ghost running back to it): where the game has it, with Blizzard's
+-- own mark for it, at every zoom; out of the view, an arrow at its edge to it. Pointed at: how far
+---------------------------------------------------------------------------------------------------
+local Corpse = {}
+ns.Corpse = Corpse
+
+-- where it is on the map of the world: asked on the map you're on, then on the maps round it (in
+-- another zone: the continent's)
+function Corpse.find()
+  if not (C_DeathInfo and C_DeathInfo.GetCorpseMapPosition) then return end
+  local m = plain(call(C_Map.GetBestMapForUnit, "player"))
+  for _ = 1, 4 do
+    if type(m) ~= "number" or m <= 0 then return end
+    local x, y = vecXY(call(C_DeathInfo.GetCorpseMapPosition, m))
+    if x and y and Geo.rect(m) then
+      local wx, wy = Geo.toWorld(m, x, y)
+      if wx then return wx, wy end
+    end
+    local info = Geo.info(m)
+    m = info and plain(info.parentMapID)
+  end
+end
+
+-- yards from you to it (the two on one continent)
+function Corpse.yards()
+  local c = Corpse.at
+  local px, py = Geo.unit("player")
+  if not (c and px) then return end
+  local cont
+  local chain, mine = Geo.chain(c[1], c[2]), Geo.chain(px, py)
+  for k, m in pairs(Geo.CONT_MAP) do
+    if chain[2] == m and mine[2] == m then cont = k end
+  end
+  if not cont then return end
+  local ax, ay = Geo.toYards(cont, c[1], c[2])
+  local bx, by = Geo.toYards(cont, px, py)
+  if ax and bx then return math.floor(math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2) + 0.5) end
+end
+
+local function corpseTip(set, items, tip)
+  tip:AddLine(type(CORPSE_RED) == "string" and CORPSE_RED or "|cffff2020Your corpse|r")
+  local yd = Corpse.yards()
+  if yd then tip:AddLine(yd .. " yd", 1, 1, 1) end
+end
+
+Corpse.set = Marks.new("corpse", { level = 29, minZoom = 0, hit = 12, tip = corpseTip })
+
+function Corpse.update()
+  local wx, wy = Corpse.find()
+  local was = Corpse.at
+  Corpse.at = wx and { wx, wy } or nil
+  if wx and was and math.abs(was[1] - wx) < 0.01 and math.abs(was[2] - wy) < 0.01 then return end
+  if not wx and not was then return end
+  Marks.setItems(Corpse.set, wx and { { wx = wx, wy = wy, tex = "Interface\\Minimap\\POIIcons", size = 24,
+    coords = { 0.56640625, 0.6328125, 0.001953125, 0.03515625 } } } or {})
+end
+
+-- the arrow at the view's edge, while it's out of the view
+function Corpse.edge()
+  local c = Corpse.at
+  if not c then
+    Over.edge("corpse")
+    return
+  end
+  local px, py = View.toView(c[1], c[2])
+  if inside(px, py, -6) then
+    Over.edge("corpse")
+  else
+    Over.edge("corpse", px, py, 1, 0.35, 0.3)
+  end
+end
+
+local nextCorpse = 0
+table.insert(ns.hooks.tick, function(now)
+  if Corpse.dirty or now >= nextCorpse then
+    Corpse.dirty = false
+    nextCorpse = now + 1
+    Corpse.update()
+  end
+end)
+table.insert(ns.hooks.show, function() Corpse.update() end)
+do
+  local ev = CreateFrame("Frame")
+  for _, e in ipairs({ "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST", "ZONE_CHANGED_NEW_AREA" }) do
+    pcall(ev.RegisterEvent, ev, e)
+  end
+  ev:SetScript("OnEvent", function() Corpse.dirty = true end)
+end
+
 function Over.tickPing(now)
   local t0, me = Over.pingAt, Over.pingPoint or Over.meWorld
   if not t0 or not me then
@@ -1402,6 +1492,7 @@ end
 
 function Over.tick(now)
   Over.player()
+  Corpse.edge()
   Over.tickPing(now)
   if Over.rosterDirty or now >= (Over.nextUnits or 0) then
     Over.rosterDirty = false
