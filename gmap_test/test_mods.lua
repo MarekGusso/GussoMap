@@ -2266,6 +2266,13 @@ do
   local tl = table.concat(GameTooltip.lines, "\n")
   check(GameTooltip.shown and #GameTooltip.lines == 3 and GameTooltip.lines[3]:find("Click", 1, true) and not tl:find("[5] Quest One", 1, true),
     "the game's own tooltip names the quest: not twice, just the hint\n" .. tl)
+  -- (its title and objectives one text, in its first line, an icon before it: as the game writes it)
+  M.mmGameLines = { "|A:Quest-In-Progress-Icon-yellow:14:14|a |cffffd100Quest One|r\n- Boars slain: 3/8" }
+  GameTooltip:SetOwner(UIParent)
+  GameTooltip:SetMinimapMouseover()
+  tl = table.concat(GameTooltip.lines, "\n")
+  check(GameTooltip.shown and #GameTooltip.lines == 2 and GameTooltip.lines[2]:find("Click", 1, true) and not tl:find("[5] Quest One", 1, true),
+    "the game's own tooltip, title and objectives in one line: not twice, just the hint\n" .. tl)
   M.mmGameLines = { "Somebody Else" }
   GameTooltip:SetOwner(UIParent)
   GameTooltip:SetMinimapMouseover()

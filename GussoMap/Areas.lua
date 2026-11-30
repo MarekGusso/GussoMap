@@ -484,7 +484,8 @@ local function addLines(tip, items)
 end
 
 -- the quests a tooltip doesn't name yet: the minimap's own names an area's quest now and then, its
--- title on a line of its own (then its objectives): that one not twice
+-- title on a line of its own, or first in one with its objectives under it (one text, line breaks in
+-- it), an icon maybe before it: that one not twice
 local function unnamed(tip, items)
   local shown = {}
   local name = plain(call(tip.GetName, tip))
@@ -493,8 +494,11 @@ local function unnamed(tip, items)
     local fs = type(name) == "string" and _G[name .. "TextLeft" .. i]
     local t = type(fs) == "table" and text(call(fs.GetText, fs))
     if t then
-      t = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("^%s*%[%d+%]%s*", ""):gsub("^%s+", ""):gsub("%s+$", "")
-      shown[t] = true
+      t = t:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("|A.-|a", "")
+      for part in (t .. "\n"):gmatch("(.-)\r?\n") do
+        part = part:gsub("^%s*%[%d+%]%s*", ""):gsub("^%s+", ""):gsub("%s+$", "")
+        if part ~= "" then shown[part] = true end
+      end
     end
   end
   local out = {}

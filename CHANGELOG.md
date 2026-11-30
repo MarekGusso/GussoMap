@@ -5,6 +5,7 @@ Each version's section is the changelog of its file on CurseForge.
 ## 2.13.0
 
 - Your corpse while you're dead: on the map where the game has it, with Blizzard's own mark, at any zoom; out of view, an arrow at the map's edge points to it. Point at it for how far it is.
+- Minimap: a quest area's tooltip no longer lists the quest twice when the game's own tooltip already names it.
 
 ## 2.12.1
 
