@@ -8,8 +8,10 @@
 -- screen hidden, both back as the map closes. Guided to something else meanwhile (by you, or another
 -- addon), it stops measuring and leaves that be. The place found is kept a while, for the next opening.
 -- Flight masters the game won't guide to from there are dropped, and remembered.
---   Locate.start(key, frames, continent) -> started;  Locate.stop();  Locate.get(now) -> x, y, z, facing
---   (yards: x north, y west; facing as GetPlayerFacing's, nil while it isn't known) | nil (not found);
+--   Locate.start(key, frames, continent, opts) -> started (opts: center = { x, y } where the dungeon is,
+--   when its frames don't say; found = fn(x, y, z) once you're found; background: stopped then);
+--   Locate.stop();  Locate.get(now) -> x, y, z, facing (yards: x north, y west; facing as
+--   GetPlayerFacing's, nil while it isn't known) | nil (not found);  Locate.raw() -> x, y, z (unsmoothed);
 --   Locate.state: "off", "finding", "found", "paused" (the game guides you elsewhere), "none" (no flight
 --   master answers)
 
@@ -46,6 +48,7 @@ local MAPPIN = Enum and Enum.SuperTrackingType and Enum.SuperTrackingType.MapPin
 local X, P = { 0, 0, 0, 0, 0 }, {}
 local at = 0
 local found, doubts = false, 0
+local good = 0               -- distances believed since the filter was set going
 local mid = { 0, 0, 0 }      -- the dungeon's middle, the flight masters' height
 local box = { 0, 0, 0, 0 }   -- the dungeon's floors, all of them: x0, y0, x1, y1
 local flights, spare, mine = {}, {}, {}
@@ -192,12 +195,11 @@ local function fix(now)
     return
   end
   reset(px, py, pz, 0, 0, math.max(2, fit), 40, 3)
-  at, found, doubts, L.state = now, true, 0, "found"
-  L.foundAt = now
+  at, found, doubts, good = now, true, 0, #list
 end
 
 local function lose()
-  found, doubts = false, 0
+  found, doubts, good = false, 0, 0
   for _, f in ipairs(flights) do f.d = nil end
   L.state = "finding"
 end
@@ -207,13 +209,13 @@ end
 ---------------------------------------------------------------------------------------------------
 -- the nearest one each way (eight ways round the dungeon's middle), on the dungeon's continent before
 -- the other's; none the game wouldn't guide to before. The rest kept, nearest first, for one that fails
-local function choose(cx, cy, cont)
+local function choose(cx, cy, cont, near)
   local bad = db() and db().taxiBad or {}
   local all = {}
   for id, p in pairs(ns.TaxiSpots or {}) do
     local dx, dy = p[1] - cx, p[2] - cy
     local d = sqrt(dx * dx + dy * dy)
-    if d >= NEAR and (bad[id] or 0) < 3 then
+    if d >= (near or NEAR) and (bad[id] or 0) < 3 then
       local cost = d + (p[4] == cont and 0 or 30000) + (bad[id] or 0) * 10000
       all[#all + 1] = { id = id, x = p[1], y = p[2], z = p[3], c = p[4], way = (atan2(dy, dx) + pi) / (2 * pi), cost = cost }
     end
@@ -249,8 +251,13 @@ local function mark(id, ok)
   if ok then d.taxiBad[id] = nil else d.taxiBad[id] = (d.taxiBad[id] or 0) + 1 end
 end
 
--- the distances a flight master can be at, from anywhere in the dungeon (at any height near its own)
+-- the distances a flight master can be at, from anywhere in the dungeon (at any height near its own); none
+-- where where the dungeon lies isn't known
 local function spread(f)
+  if box[1] == math.huge then
+    f.lo, f.hi = nil, nil
+    return
+  end
   local lo, hi = math.huge, 0
   for _, cx in ipairs({ box[1], box[3] }) do
     for _, cy in ipairs({ box[2], box[4] }) do
@@ -358,14 +365,36 @@ local function heard(f, now)
     mark(f.id, true)
   end
   if L.state == "none" then L.state = "finding" end
-  -- (sure enough where you are: shown, with a ping)
-  if found and L.state == "finding" and sqrt(math.max(P[I(1, 1)], P[I(2, 2)])) < SURE then
+  -- (sure enough where you are, and three distances agreeing: shown, with a ping)
+  if found and L.state == "finding" and good >= 3 and sqrt(math.max(P[I(1, 1)], P[I(2, 2)])) < SURE then
     L.state, L.foundAt = "found", now
+    -- (started not knowing where the dungeon lies: the flight masters chosen again round where you are)
+    if L.blind then
+      L.blind = false
+      local keep = flights[turn]
+      flights, spare = choose(X[1], X[2], L.continent)
+      good = 0   -- (told where you are only once these have agreed too)
+      for _, g in ipairs(flights) do mine[g.id] = true end
+      for _, g in ipairs(spare) do mine[g.id] = true end
+      turn = 0
+      for i, g in ipairs(flights) do
+        if keep and g.id == keep.id then turn = i end
+      end
+    end
+  end
+  -- (one wanting to know where you are: told once it's surer, six distances in and to 3 yards)
+  if L.onFound and L.state == "found" and good >= 6 and sqrt(math.max(P[I(1, 1)], P[I(2, 2)])) < 3 then
+    local fn = L.onFound
+    L.onFound = nil
+    pcall(fn, X[1], X[2], X[3])
+    if L.background then L.done = true end
   end
   nextFlight(now)
 end
 
 local function step(now)
+  if L.done then return L.stop() end
+  if L.background and now > (L.until_ or now) then return L.stop() end
   if now < holdUntil or yielded then return end
   local f = flights[turn]
   if not f then return nextFlight(now) end
@@ -409,13 +438,13 @@ local function step(now)
     if this and (not that or waited >= lag + 0.05) then
       if not that then lag = lag + 0.2 * (math.min(waited, WAIT) - lag) end
       distance(f, d, now)
-      doubts = 0
+      doubts, good = 0, good + 1
       return heard(f, now)
     end
     if (that or waited < lag + 0.05) and waited < WAIT then return end
-    -- a distance not to believe
+    -- a distance not to believe (three in a row, before any three agreed: where it started from is wrong)
     doubts = doubts + 1
-    if doubts >= LOST then lose() end
+    if doubts >= (good < 3 and 3 or LOST) then lose() end
     return heard(f, now)
   end
   -- finding you: a distance it can be at from the dungeon, and not the last one's (one the last one
@@ -428,8 +457,8 @@ local function step(now)
   local fresh = not before or (last and last.lo and (d < last.lo or d > last.hi)) or abs(d - before) > RUN * waited + 5
   if not fresh and waited < 0.5 then return end
   f.d, f.at = d, now
-  heard(f, now)
   fix(now)
+  heard(f, now)
 end
 
 driver:SetScript("OnUpdate", function()
@@ -470,17 +499,33 @@ end
 
 -- key: the dungeon (its mapID); frames: its floors' boxes (DungeonFrames.lua), for its middle; continent
 -- of its entrance (0, 1)
-function L.start(key, frames, continent)
-  if L.running and L.key == key then return true end
-  if L.running then L.stop() end
-  if not L.available() or type(frames) ~= "table" then return false end
-  local cx, cy, n = 0, 0, 0
-  for _, f in ipairs(frames) do
-    if f then cx, cy, n = cx + (f[1] + f[3]) / 2, cy + (f[2] + f[4]) / 2, n + 1 end
+function L.start(key, frames, continent, opts)
+  opts = opts or {}
+  if L.running and L.key == key then
+    -- (running already: the map's now, or one more wanting to know where you are)
+    if not opts.background then L.background, L.done = false, false end
+    if opts.found then L.onFound = opts.found end
+    return true
   end
-  if n == 0 then return false end
-  cx, cy = cx / n, cy / n
-  flights, spare = choose(cx, cy, continent)
+  if L.running then L.stop() end
+  if not L.available() then return false end
+  -- where the dungeon lies: the middle of its floors' boxes; else where it was said to be; else not known
+  -- (the flight masters chosen round the world's middle, and again once you're found)
+  local cx, cy, n = 0, 0, 0
+  for _, f in ipairs(type(frames) == "table" and frames or {}) do
+    if f and f[1] then cx, cy, n = cx + (f[1] + f[3]) / 2, cy + (f[2] + f[4]) / 2, n + 1 end
+  end
+  L.blind = false
+  if n > 0 then
+    cx, cy = cx / n, cy / n
+  elseif opts.center then
+    cx, cy = opts.center[1], opts.center[2]
+  else
+    cx, cy, L.blind = 0, 0, true
+  end
+  L.continent = continent
+  -- (not knowing where: far ones, round it from afar whatever part of the world it's in)
+  flights, spare = choose(cx, cy, continent, L.blind and 2500 or nil)
   if #flights < 4 then return false end
   mine = {}
   local hz = 0
@@ -488,8 +533,8 @@ function L.start(key, frames, continent)
   for _, f in ipairs(spare) do mine[f.id] = true end
   mid[1], mid[2], mid[3] = cx, cy, hz / #flights
   box[1], box[2], box[3], box[4] = math.huge, math.huge, -math.huge, -math.huge
-  for _, f in ipairs(frames) do
-    if f then
+  for _, f in ipairs(type(frames) == "table" and frames or {}) do
+    if f and f[1] then
       box[1], box[2] = math.min(box[1], f[1]), math.min(box[2], f[2])
       box[3], box[4] = math.max(box[3], f[3]), math.max(box[4], f[4])
     end
@@ -503,6 +548,8 @@ function L.start(key, frames, continent)
   if saved.waypoint then call(C_SuperTrack.SetSuperTrackedUserWaypoint, false) end
   guide(false)
   L.running, L.key, yielded, holdUntil, lastHeard, turn, last = true, key, false, 0, now, 0, nil
+  L.background, L.done, L.onFound = opts.background and true or false, false, opts.found
+  L.until_ = opts.background and now + (opts.time or 6) or nil
   shown = nil
   -- (found here a moment ago: from there, the doubt grown by how far you could have run since; shown
   -- once a few distances have made sure)
@@ -510,7 +557,7 @@ function L.start(key, frames, continent)
   found, doubts, L.state = false, 0, "finding"
   if k and k.key == key and now - k.at < KEEP then
     reset(k.x, k.y, k.z, 0, 0, 5 + RUN * (now - k.at), 40, 3)
-    at, found = now, true
+    at, found, good = now, true, 0
   end
   L.kept = nil
   nextFlight(now)
@@ -526,7 +573,13 @@ function L.stop()
   giveBack(not yielded and saved or nil)
   guide(true)
   L.running, L.key, L.state, saved, found, yielded = false, nil, "off", nil, false, false
+  L.background, L.done, L.onFound, L.blind = false, false, nil, false
   shown = nil
+end
+
+-- where the filter has you, as it is (nothing eased): x, y, z
+function L.raw()
+  if L.running and found and L.state == "found" then return X[1], X[2], X[3] end
 end
 
 -- where you are now: the filter's place carried on by your speed (half a second at most), eased into
@@ -551,6 +604,14 @@ function L.get(now)
   end
   shown = { x = x, y = y, facing = face, at = now }
   return x, y, X[3], face
+end
+
+-- how it goes (for /gmap where): the filter's counts, the flight masters
+function L.info()
+  local ids = {}
+  for _, f in ipairs(flights) do ids[#ids + 1] = f.id .. (f.ok and "" or "?") .. (f.miss and f.miss > 0 and ("x" .. f.miss) or "") end
+  return { found = found, good = good, doubts = doubts, lag = lag, flights = table.concat(ids, " "), blind = L.blind,
+    yielded = yielded, x = found and X[1] or nil, y = found and X[2] or nil, z = found and X[3] or nil }
 end
 
 -- how sure: the filter's doubt across (yards)

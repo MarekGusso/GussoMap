@@ -2452,6 +2452,8 @@ SlashCmdList.GUSSOMAP = function(msg)
     DB.win, DB.max = nil, false
     if UI.frame then Win.place() end
     say("the window is back in the middle of the screen, at its first size")
+  elseif msg == "where" then
+    if ns.Dungeon and ns.Dungeon.report then ns.Dungeon.report() end
   elseif msg == "pins" then
     say(#DB.pins .. " pins. Remove them all: /gmap clearpins")
   elseif msg == "clearpins" then
@@ -2461,6 +2463,7 @@ SlashCmdList.GUSSOMAP = function(msg)
     say(n .. " pins removed")
   else
     say("/gmap - the map | /gmap me - the map on you | /gmap settings | /gmap m - M opens this map or Blizzard's (now: " ..
-      (DB.bindM and "this one" or "Blizzard's") .. ") | /gmap reset - the window back in the middle | /gmap pins | /gmap clearpins")
+      (DB.bindM and "this one" or "Blizzard's") .. ") | /gmap reset - the window back in the middle | /gmap pins | /gmap clearpins" ..
+      " | /gmap where - how finding you in a dungeon goes")
   end
 end

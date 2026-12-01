@@ -1836,6 +1836,161 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
+-- the dungeon's map zoomed by the wheel (round the cursor), moved by a drag, never off it; Shift+wheel
+-- turns its floors; right-click: back
+do
+  M.buttons = M.buttons or {}
+  IsMouseButtonDown = IsMouseButtonDown or function(b) return M.buttons[b] and true or false end
+  f:Hide()
+  M.now = M.now + 61
+  GussoMap_Toggle()
+  M.tick(0.02, 3)
+  local strat
+  for _, e in ipairs(ns.MapPlaces.instances) do
+    for _, inst in ipairs(e[4]) do if inst[1] == 329 then strat = inst end end
+  end
+  D.open(strat)
+  local area, art = D.area, D.art
+  local w0 = art:GetWidth()
+  -- (the cursor over a point of the picture: a third across, two thirds down)
+  local function cursorAt(u, v)
+    local es = art:GetEffectiveScale()
+    M.cursor = { (art:GetLeft() + u * art:GetWidth()) * es, (art:GetTop() - v * art:GetHeight()) * es }
+  end
+  local function under()
+    local es = art:GetEffectiveScale()
+    return (M.cursor[1] / es - art:GetLeft()) / art:GetWidth(), (art:GetTop() - M.cursor[2] / es) / art:GetHeight()
+  end
+  cursorAt(1 / 3, 2 / 3)
+  area.scripts.OnMouseWheel(area, 1)
+  area.scripts.OnMouseWheel(area, 1)
+  local u, v = under()
+  check(D.zoom > 1.5 and art:GetWidth() > w0 * 1.5 and near(u, 1 / 3, 0.01) and near(v, 2 / 3, 0.01),
+    "the wheel zooms in, round the point under the cursor")
+  local px = D.panX
+  M.buttons.LeftButton = true
+  area.scripts.OnMouseDown(area, "LeftButton")
+  M.cursor = { M.cursor[1] + 60, M.cursor[2] }
+  M.tick(0.02, 2)
+  M.buttons.LeftButton = nil
+  area.scripts.OnMouseUp(area, "LeftButton")
+  check(D.panX > px + 30, "a drag moves it")
+  M.cursor = { M.cursor[1] + 5000, M.cursor[2] }
+  M.buttons.LeftButton = true
+  area.scripts.OnMouseDown(area, "LeftButton")
+  M.cursor = { M.cursor[1] + 5000, M.cursor[2] }
+  M.tick(0.02, 2)
+  M.buttons.LeftButton = nil
+  area.scripts.OnMouseUp(area, "LeftButton")
+  check(art:GetLeft() <= area:GetLeft() + 0.5, "never off the area")
+  for _ = 1, 10 do area.scripts.OnMouseWheel(area, -1) end
+  check(D.zoom == 1 and near(art:GetWidth(), w0, 0.5), "out again: the whole of it")
+  local fl = D.floorIdx
+  M.shift = true
+  area.scripts.OnMouseWheel(area, -1)
+  M.shift = false
+  check(D.floorIdx ~= fl and D.zoom == 1, "Shift+wheel: the next floor")
+  area.scripts.OnMouseUp(area, "RightButton")
+  check(not D.frame:IsShown(), "right-click: back to the world")
+  f:Hide()
+  check(#M.errors == 0, "no errors")
+end
+
+-- a dungeon the game has no map of (Forever's own): the journal's map learns where it lies from where
+-- you've been on it: the way in as you come in, Shift+click where you stand, a boss as it falls
+do
+  local Loc = ns.Locate
+  -- (the picture's truth: turned 20 degrees, 600 yards across it, its middle at 1500, 300)
+  local rot, scale, cx, cy = math.rad(20), 1 / 600, 1500, 300
+  local A, B = scale * math.cos(rot), scale * math.sin(rot)
+  local function toUV(x, y) return 0.5 + A * (x - cx) + B * (y - cy), 0.5 + B * (x - cx) - A * (y - cy) end
+  local function toXY(u, v)
+    local du, dv = u - 0.5, v - 0.5
+    local det = -(A * A + B * B)
+    return cx + (-A * du - B * dv) / det, cy + (-B * du + A * dv) / det
+  end
+  local ex, ey = 0.61236, 0.21436
+  ForeverDungeonJournal_NS = { DB = { ["Ruins of Lordaeron"] = { bosses = { { name = "Witherfang" }, { name = "The Baron" } }, quests = {} } },
+    DUNGEON_MAPS = { ["Ruins of Lordaeron"] = {
+      floors = { { texture = "Interface\\AddOns\\ForeverDungeonJournal\\Media\\RuinsOfLordaeronMap", texBottom = 683 / 1024 } },
+      entrance = { floor = 1, x = ex, y = ey, angle = 180 },
+      bosses = { { name = "Witherfang", x = 0.704829, y = 0.368982 }, { name = "The Baron", x = 0.615743, y = 0.650449 } } } } }
+  ForeverDungeonJournal_Toggle = function() end
+  GussoMapDB.dungeonPoints = nil
+  M.taxi, M.facing, M.speed = ns.TaxiSpots, nil, 0
+  M.instance, M.instanceKind, M.instanceID = true, "party", 2999
+  M.best, M.pos = nil, nil
+  local wx, wy = toXY(ex, ey)
+  M.inside = { wx, wy, 60 }
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD")
+  M.tick(0.02, 150)
+  local pts = GussoMapDB.dungeonPoints and GussoMapDB.dungeonPoints[2999] and GussoMapDB.dungeonPoints[2999][1]
+  check(pts and #pts == 1 and pts[1].k == "in" and math.abs(pts[1].x - wx) < 3 and math.abs(pts[1].y - wy) < 3 and not Loc.running,
+    "come in, standing at the way in: where it is, learnt (found a moment, then let go)")
+  check(M.nav.kind == nil and M.navAlpha[2] == 1, "the game's navigation given back")
+  -- the map opened: found, but the map knows one place only: Shift+click where you stand
+  M.now = M.now + 61
+  GussoMap_Toggle()
+  M.tick(0.02, 60)
+  check(D.frame:IsShown() and D.inst[1] == 2999 and D.mapDJ and Loc.state == "found" and not D.you.shown
+    and D.where.text.text:find("Once more", 1, true), "the journal's map open: found you, one more place to learn")
+  -- walked to the middle of the city; Shift+click there
+  local mu, mv = 0.45, 0.55
+  wx, wy = toXY(mu, mv)
+  M.inside = { wx, wy, 62 }
+  M.tick(0.02, 150)
+  local es = D.art:GetEffectiveScale()
+  M.cursor = { (D.art:GetLeft() + mu * D.art:GetWidth()) * es, (D.art:GetTop() - mv * D.art:GetHeight()) * es }
+  M.shift = true
+  D.area.scripts.OnMouseDown(D.area, "LeftButton")
+  D.area.scripts.OnMouseUp(D.area, "LeftButton")
+  M.shift = false
+  M.tick(0.02, 5)
+  pts = GussoMapDB.dungeonPoints[2999][1]
+  check(#pts == 2 and pts[2].k == "you" and D.frames and D.frames[1] and D.frames[1].aff, "Shift+click: a second place, the map's frame learnt")
+  -- elsewhere: shown where you are
+  local tu, tv = 0.3, 0.35
+  wx, wy = toXY(tu, tv)
+  M.inside = { wx, wy, 61 }
+  M.tick(0.02, 150)
+  local pt = D.you.points[1]
+  check(D.you.shown and pt and near(pt[4] / D.art.w, tu, 0.02) and near(-pt[5] / D.art.h, tv, 0.02),
+    ("you on the journal's map, where you are (%.3f, %.3f for %.3f, %.3f)"):format(pt and pt[4] / D.art.w or -1, pt and -pt[5] / D.art.h or -1, tu, tv))
+  local said = #M.chat
+  SlashCmdList.GUSSOMAP("where")
+  local told = table.concat({ select(said + 1, unpack(M.chat)) }, "\n")
+  check(told:find("Ruins of Lordaeron (2999): the journal's map", 1, true) and told:find("finding you: found", 1, true)
+    and told:find("places learnt, a floor: 2", 1, true), "/gmap where: how it goes")
+  -- a boss falls: you're near where it stood; learnt too
+  wx, wy = toXY(0.704829, 0.368982)
+  M.inside = { wx + 3, wy - 2, 61 }
+  f:Hide()
+  M.tick(0.02, 10)
+  M.fire("ENCOUNTER_END", 9001, "Witherfang", 1, 5, 1)
+  M.tick(0.02, 150)
+  pts = GussoMapDB.dungeonPoints[2999][1]
+  check(#pts == 3 and pts[3].k == "boss" and not Loc.running, "a boss fallen: where it stood, learnt")
+  -- next time: where it lies known at once
+  M.inside = { toXY(0.5, 0.5) }
+  M.inside[3] = 60
+  M.now = M.now + 200
+  GussoMap_Toggle()
+  for _ = 1, 100 do
+    M.tick(0.02)
+    if D.you.shown then break end
+  end
+  pt = D.you.points[1]
+  check(D.you.shown and near(pt[4] / D.art.w, 0.5, 0.03) and near(-pt[5] / D.art.h, 0.5, 0.03), "opened again: you on it straight away")
+  f:Hide()
+  check(#M.errors == 0, "no errors")
+  ForeverDungeonJournal_NS, ForeverDungeonJournal_Toggle = nil, nil
+  M.inside, M.stQuest = nil, nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD")
+end
+
 ---------------------------------------------------------------------------------------------------
 -- its own settings: the gear in the title bar, /gmap settings
 ---------------------------------------------------------------------------------------------------
