@@ -15,10 +15,9 @@
 -- Inside, where you are on it (Locate.lua: the game tells addons nothing of it there, so it's measured
 -- by the game's navigation to flight masters while the map is open): your arrow on the floor you're on,
 -- the map following you from floor to floor (turned by hand, it stays a while). The floor you're on is
--- marked also by the game's names for the place you're in (DungeonFrames.lua). A map the journal drew
--- (Forever's own dungeons) learns where it lies from where you've been on it: the way in as you come in,
--- a boss as it falls, where you Shift+click (you stand there). The wheel zooms (Shift+wheel or the arrows:
--- the floors), a drag moves it; right-click or "< Back" goes back to the world.
+-- marked also by the game's names for the place you're in (DungeonFrames.lua). Not in Forever's own
+-- dungeons: where the journal's maps of them lie in the dungeon nothing says. The wheel zooms
+-- (Shift+wheel or the arrows: the floors), a drag moves it; right-click or "< Back" goes back to the world.
 
 local _, ns = ...
 local Geo, UI, Map, Marks, Hover = ns.Geo, ns.UI, ns.Map, ns.Marks, ns.Hover
@@ -549,8 +548,7 @@ function D.build()
   D.none:SetPoint("CENTER", area, "CENTER", 0, 0)
   D.none:SetWidth(360)
   area:SetScript("OnSizeChanged", function() if f:IsShown() then D.layout() end end)
-  -- the wheel zooms (round the cursor; with Shift it turns the floors), a drag moves it, Shift+click puts
-  -- you where you stand (Locate.lua: a map drawn by the journal learns where it lies), right-click: back
+  -- the wheel zooms (round the cursor; with Shift it turns the floors), a drag moves it, right-click: back
   area:SetClipsChildren(true)
   area:EnableMouse(true)
   area:EnableMouseWheel(true)
@@ -565,9 +563,7 @@ function D.build()
   end)
   area:SetScript("OnMouseUp", function(_, button)
     if button == "RightButton" then return D.close() end
-    local d = D.drag
     D.drag = nil
-    if button == "LeftButton" and d and not d.moved and IsShiftKeyDown() then D.markHere() end
   end)
   D.credit = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
   D.credit:SetPoint("BOTTOMRIGHT", area, "TOPRIGHT", 0, 12)
@@ -937,11 +933,8 @@ end
 -- you on it (Locate.lua): where on the floor's picture a place of the instance's world is, the floor
 -- you're on, the arrow there
 ---------------------------------------------------------------------------------------------------
--- a place (yards: x north, y west) on a floor's picture, 0..1 across and down (a box of the world it
--- shows; or, learnt, fr.aff: u = a x + b y + c, v = d x + e y + f)
+-- a place (yards: x north, y west) on a floor's picture, 0..1 across and down
 function D.toPicture(fr, x, y)
-  local m = fr.aff
-  if m then return m[1] * x + m[2] * y + m[3], m[4] * x + m[5] * y + m[6] end
   local u = (fr[4] - y) / (fr[4] - fr[2])
   local v = (fr[3] - x) / (fr[3] - fr[1])
   if fr[5] then u, v = fr[5] + u * (fr[7] - fr[5]), fr[6] + v * (fr[8] - fr[6]) end
@@ -953,12 +946,7 @@ end
 function D.floorAt(x, y)
   local frames, here = D.frames, {}
   for i, fr in ipairs(frames or {}) do
-    if fr and fr.aff then
-      local u, v = D.toPicture(fr, x, y)
-      if u >= -0.03 and u <= 1.03 and v >= -0.03 and v <= 1.03 then here[#here + 1] = i end
-    elseif fr and x >= fr[1] - 5 and x <= fr[3] + 5 and y >= fr[2] - 5 and y <= fr[4] + 5 then
-      here[#here + 1] = i
-    end
+    if fr and x >= fr[1] - 5 and x <= fr[3] + 5 and y >= fr[2] - 5 and y <= fr[4] + 5 then here[#here + 1] = i end
   end
   if #here <= 1 then return here[1] end
   local named = namedFloors(D.inst[1], D.floors)
@@ -973,165 +961,10 @@ function D.floorAt(x, y)
   local best, area
   for _, i in ipairs(here) do
     local fr = frames[i]
-    local a = fr.aff and math.huge or (fr[3] - fr[1]) * (fr[4] - fr[2])
+    local a = (fr[3] - fr[1]) * (fr[4] - fr[2])
     if not area or a < area then best, area = i, a end
   end
   return best
-end
-
----------------------------------------------------------------------------------------------------
--- a map the journal drew (Forever's own dungeons): where it lies in the dungeon's world isn't known, so
--- it's learnt from where you've been on it: you at the way in as you came in, at a boss as it fell, and
--- where you Shift+click (you stand there). Two places on a floor, and you're shown on it (turned and
--- scaled to them); more, and it fits them better (as drawn: stretched, skewed). Kept for every run after
---   db.dungeonPoints[mapID][floor] = { { x, y (yards), u, v (on the picture), w (how sure), k (how) }, ... }
----------------------------------------------------------------------------------------------------
-local POINTS = 24          -- kept a floor (the oldest of a kind let go)
-
--- solved by Gauss's elimination: A (n x n, row by row) p = b
-local function solveN(A, b, n)
-  for c = 1, n do
-    local piv, best = c, math.abs(A[(c - 1) * n + c])
-    for r = c + 1, n do
-      local v = math.abs(A[(r - 1) * n + c])
-      if v > best then piv, best = r, v end
-    end
-    if best < 1e-12 then return end
-    if piv ~= c then
-      for k = 1, n do A[(c - 1) * n + k], A[(piv - 1) * n + k] = A[(piv - 1) * n + k], A[(c - 1) * n + k] end
-      b[c], b[piv] = b[piv], b[c]
-    end
-    for r = c + 1, n do
-      local f = A[(r - 1) * n + c] / A[(c - 1) * n + c]
-      for k = c, n do A[(r - 1) * n + k] = A[(r - 1) * n + k] - f * A[(c - 1) * n + k] end
-      b[r] = b[r] - f * b[c]
-    end
-  end
-  local p = {}
-  for r = n, 1, -1 do
-    local v = b[r]
-    for k = r + 1, n do v = v - A[(r - 1) * n + k] * p[k] end
-    p[r] = v / A[(r - 1) * n + r]
-  end
-  return p
-end
-
--- least squares over rows { coefficients..., the value, its weight }
-local function fitRows(rows, n)
-  local A, b = {}, {}
-  for k = 1, n * n do A[k] = 0 end
-  for k = 1, n do b[k] = 0 end
-  for _, r in ipairs(rows) do
-    local w = r[n + 2]
-    for i = 1, n do
-      b[i] = b[i] + w * r[i] * r[n + 1]
-      for j = 1, n do A[(i - 1) * n + j] = A[(i - 1) * n + j] + w * r[i] * r[j] end
-    end
-  end
-  return solveN(A, b, n)
-end
-
--- a floor's frame from its places: turned and scaled (two or three places; a picture has north where it
--- likes, and its world mirrored: u = a x + b y + c, v = b x - a y + d), else (four or more) as drawn
-local function fitFloor(points)
-  if #points < 2 then return end
-  -- (the world's yards are thousands: taken from the places' middle, so the sums stay sound)
-  local ox, oy = 0, 0
-  for _, p in ipairs(points) do ox, oy = ox + p.x, oy + p.y end
-  ox, oy = ox / #points, oy / #points
-  local m
-  if #points >= 4 then
-    local ru, rv = {}, {}
-    for _, p in ipairs(points) do
-      ru[#ru + 1] = { p.x - ox, p.y - oy, 1, p.u, p.w or 1 }
-      rv[#rv + 1] = { p.x - ox, p.y - oy, 1, p.v, p.w or 1 }
-    end
-    local a, d = fitRows(ru, 3), fitRows(rv, 3)
-    if a and d then m = { a[1], a[2], a[3], d[1], d[2], d[3] } end
-  end
-  if not m then
-    local rows = {}
-    for _, p in ipairs(points) do
-      local x, y = p.x - ox, p.y - oy
-      rows[#rows + 1] = { x, y, 1, 0, p.u, p.w or 1 }
-      rows[#rows + 1] = { -y, x, 0, 1, p.v, p.w or 1 }
-    end
-    local q = fitRows(rows, 4)
-    if not q then return end
-    m = { q[1], q[2], q[3], q[2], -q[1], q[4] }
-  end
-  -- (back from the middle: c -= a ox + b oy)
-  m[3] = m[3] - m[1] * ox - m[2] * oy
-  m[6] = m[6] - m[4] * ox - m[5] * oy
-  -- a fit that makes no sense (all the places on one spot, a scale of nothing): none
-  local det = m[1] * m[5] - m[2] * m[4]
-  if det ~= det or math.abs(det) < 1e-12 then return end
-  return { aff = m, learnt = #points }
-end
-
--- the frames a journal's map has learnt (nil: none yet)
-function D.learntFrames(key, floors)
-  local db = ns.db()
-  local all = db and db.dungeonPoints and db.dungeonPoints[key]
-  if not all then return end
-  local out, any = {}, false
-  for i = 1, #(floors or {}) do
-    out[i] = all[i] and fitFloor(all[i]) or false
-    if out[i] then any = true end
-  end
-  return any and out or nil
-end
-
--- where the dungeon lies, as far as is known: the middle of the places you've been
-local function learntMiddle(key)
-  local db = ns.db()
-  local all = db and db.dungeonPoints and db.dungeonPoints[key]
-  local x, y, n = 0, 0, 0
-  for _, list in pairs(all or {}) do
-    for _, p in ipairs(list) do x, y, n = x + p.x, y + p.y, n + 1 end
-  end
-  if n > 0 then return { x / n, y / n } end
-end
-
--- a place you've been on a floor of it: kept, the frames learnt again (a place of the same kind as one
--- kept, very near it on the picture: the two as one)
-function D.learn(key, floor, x, y, u, v, w, kind)
-  local db = ns.db()
-  if not (db and key and floor) then return end
-  db.dungeonPoints = db.dungeonPoints or {}
-  local all = db.dungeonPoints[key] or {}
-  db.dungeonPoints[key] = all
-  local list = all[floor] or {}
-  all[floor] = list
-  for i = #list, 1, -1 do
-    local p = list[i]
-    if p.k == kind and math.abs(p.u - u) < 0.01 and math.abs(p.v - v) < 0.01 then table.remove(list, i) end
-  end
-  list[#list + 1] = { x = x, y = y, u = u, v = v, w = w, k = kind }
-  while #list > POINTS do table.remove(list, 1) end
-  if D.inst and D.inst[1] == key and D.mapDJ then
-    D.frames = D.learntFrames(key, D.floors)
-    if D.frame and D.frame:IsShown() then D.layout() end
-  end
-end
-
--- Shift+click on the map: you stand there (where you've been found)
-function D.markHere()
-  local L, x, y = ns.Locate, nil, nil
-  if L and L.raw then x, y = L.raw() end
-  if not (D.inside and D.mapDJ and D.floorIdx) then return end
-  if not x then
-    ns.say("Not found yet - a moment, then Shift+click where you stand again.")
-    return
-  end
-  local cx, cy = GetCursorPosition()
-  local sc = D.art:GetEffectiveScale()
-  local l, t, w, h = D.art:GetLeft(), D.art:GetTop(), D.art:GetWidth(), D.art:GetHeight()
-  if not (l and t and w and h and w > 0 and h > 0) then return end
-  local u, v = (cx / sc - l) / w, (t - cy / sc) / h
-  if u < 0 or u > 1 or v < 0 or v > 1 then return end
-  D.learn(D.inst[1], D.floorIdx, x, y, u, v, 2, "you")
-  sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
 end
 
 -- the dungeon's entrance's continent (0, 1)
@@ -1147,15 +980,11 @@ end
 function D.startLocate()
   if not ns.Locate then return end
   local db = ns.db()
-  if not (D.inside and D.floors and db and db.dungeonLocate ~= false) then return ns.Locate.stop() end
-  -- (a journal's map: where its dungeon lies, as learnt; else found first, and the map learns it)
-  local boxes = not D.mapDJ and D.frames or nil
-  ns.Locate.start(D.inst[1], boxes, continentOf(D.inst), { center = D.mapDJ and learntMiddle(D.inst[1]) or nil })
+  if not (D.inside and D.frames and db and db.dungeonLocate ~= false) then return ns.Locate.stop() end
+  ns.Locate.start(D.inst[1], D.frames, continentOf(D.inst))
 end
 
 local WHERE = {
-  learn = "|cffffd100Shift+click where you stand|r |cff999999- this map doesn't know where it lies yet: twice, a bit apart, and you're on it|r",
-  learn1 = "|cffffd100Once more:|r |cff999999Shift+click where you stand, a bit further on|r",
   finding = "|cff999999Finding where you are...|r",
   paused = "|cff999999The game guides you elsewhere: where you are isn't measured|r",
   none = "|cff999999No flight master answers: where you are can't be found here|r",
@@ -1173,7 +1002,7 @@ end
 -- each frame while the map's open: the arrow where you are, the map on your floor
 function D.locate(now)
   local you, L = D.you, ns.Locate
-  if not (you and L and L.running and (D.frames or D.mapDJ) and D.inst and L.key == D.inst[1]) then
+  if not (you and L and L.running and D.frames and D.inst and L.key == D.inst[1]) then
     if you then you:Hide() end
     if D.where then sayWhere(nil) end
     return
@@ -1182,15 +1011,6 @@ function D.locate(now)
   if not x then
     you:Hide()
     sayWhere(WHERE[L.state])
-    return
-  end
-  -- (a journal's map that hasn't learnt where it lies, on the floor shown: Shift+click where you stand)
-  if D.mapDJ and not (D.frames and D.frames[D.floorIdx]) then
-    you:Hide()
-    local db = ns.db()
-    local pts = db and db.dungeonPoints and db.dungeonPoints[D.inst[1]]
-    local n = pts and pts[D.floorIdx] and #pts[D.floorIdx] or 0
-    sayWhere(n == 1 and WHERE.learn1 or WHERE.learn)
     return
   end
   local idx = D.floorAt(x, y)
@@ -1255,13 +1075,7 @@ function D.report()
   local kind = not floors and "no map" or floors.dj and "the journal's map" or "the game's map"
   say(("%s (%d): %s, %d floor(s); the floor by its names: %s"):format(inst and inst[2] or "?", id, kind, floors and #floors or 0,
     tostring(idx)))
-  local db = ns.db()
-  local pts = db and db.dungeonPoints and db.dungeonPoints[id]
-  if floors and floors.dj then
-    local n = {}
-    for i = 1, #floors do n[#n + 1] = tostring(pts and pts[i] and #pts[i] or 0) end
-    say("places learnt, a floor: " .. table.concat(n, ", "))
-  end
+  if floors and floors.dj then return say("finding you: not in Forever's own dungeons (where their maps lie, nothing says)") end
   if not (L and L.running) then return say("finding you: off (it runs while the dungeon's map is open)") end
   local i = L.info()
   say(("finding you: %s, %d believed, %d doubted in a row, turn %.2f s; flight masters: %s"):format(L.state, i.good,
@@ -1274,6 +1088,12 @@ table.insert(ns.hooks.tick, function(now)
     dragging(now)
     D.locate(now)
   end
+end)
+
+-- (places a journal's map had learnt, in a version that tried: let go of)
+table.insert(ns.hooks.login, function()
+  local db = ns.db()
+  if db then db.dungeonPoints = nil end
 end)
 
 table.insert(ns.hooks.setting, function(key)
@@ -1630,7 +1450,7 @@ function D.open(inst, opts)
   D.spotList = D.mapDJ and DJ.spots(D.mapDJ, D.floors) or nil
   local asked = opts.floor and D.floors and D.floors[opts.floor] and opts.floor or nil
   D.inside = D.instanceID() == inst[1] and inst[1] or nil
-  D.frames = (D.mapDJ and D.learntFrames(inst[1], D.floors)) or (not D.mapDJ and ns.DungeonFrames and ns.DungeonFrames[inst[1]]) or nil
+  D.frames = not D.mapDJ and ns.DungeonFrames and ns.DungeonFrames[inst[1]] or nil
   D.youIdx, D.manualAt, D.zoom, D.panX, D.panY, D.panAt, D.drag = nil, nil, 1, 0, 0, nil, nil
   D.hereIdx = D.inside and (asked or D.hereFloor(D.floors, inst[1])) or nil
   D.bosses = D.collect(inst)
@@ -1699,61 +1519,16 @@ table.insert(ns.hooks.hide, function()
   end
 end)
 
--- a journal's map learning where it lies, by itself: you found a moment in the background (Locate.lua)
--- as you come in, standing at its way in (if you haven't moved yet), and as a boss falls, near it
-local enteredAt, movedAt = 0, 0
-local function learnHere(place, w, kind, still)
-  local db = ns.db()
-  if not (ns.Locate and db and db.dungeonLocate ~= false and place) then return end
-  local inst = D.here()
-  local floors = inst and D.floorsFor(inst)
-  if not (floors and floors.dj) then return end
-  local key = inst[1]
-  ns.Locate.start(key, nil, continentOf(inst), { background = true, time = 8, center = learntMiddle(key),
-    found = function(x, y)
-      if still and (movedAt > enteredAt or (plain(call(GetUnitSpeed, "player")) or 0) > 0) then return end
-      D.learn(key, place.floor or 1, x, y, place.x, place.y, w, kind)
-    end })
-end
-
-local function journalPlaces()
-  local inst = D.here()
-  local floors = inst and D.floorsFor(inst)
-  return floors and floors.dj
-end
-
 local ev = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_END", "BOSS_KILL",
-  "PLAYER_STARTED_MOVING" }) do
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_END", "BOSS_KILL" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, a1, a2, _, _, a5)
-  if event == "PLAYER_STARTED_MOVING" then
-    movedAt = GetTime()
-    return
-  end
-  if event == "ENCOUNTER_END" or event == "BOSS_KILL" then
-    if event == "BOSS_KILL" or a5 == 1 then
-      D.kill(plain(a2), plain(a1))
-      -- (a boss of a journal's map fallen: you're near where it stood)
-      local m, name = journalPlaces(), plain(a2)
-      for _, b in ipairs(m and type(m.bosses) == "table" and m.bosses or {}) do
-        if type(b) == "table" and same(b.name, name) and b.x and b.y then
-          learnHere({ floor = b.floor, x = b.x, y = b.y }, 0.7, "boss")
-          break
-        end
-      end
-    end
+  if event == "ENCOUNTER_END" then
+    if a5 == 1 then D.kill(plain(a2), plain(a1)) end
+  elseif event == "BOSS_KILL" then
+    D.kill(plain(a2), plain(a1))
   else
-    -- (come into a dungeon with a journal's map, not by a reload: at its way in, a moment after)
-    if event == "PLAYER_ENTERING_WORLD" and not a1 and not a2 then
-      enteredAt = GetTime()
-      local m = journalPlaces()
-      if m and type(m.entrance) == "table" and m.entrance.x then
-        local e = m.entrance
-        C_Timer.After(1, function() learnHere({ floor = e.floor, x = e.x, y = e.y }, 1, "in", true) end)
-      end
-    end
     D.track()
     -- (in the dungeon, its map open: the floor you've come to)
     if D.frame and D.frame:IsShown() and D.inside and D.inside == D.instanceID()

@@ -359,10 +359,13 @@ check(#files == 20, "the toc lists 20 files (" .. #files .. ")")
 local ns = M.load(files, "GussoMap")
 check(ns.MapPlaces and ns.MapFlights and ns.MapDungeonMaps and ns.MapMinimap and ns.SEED, "OpenMap's data and the seed load")
 -- (someone who has played with it: the flight masters this character learned)
-GussoMapDB = { flightsKnown = { ["Gusso-Firstborn"] = { ["Orgrimmar, Durotar"] = true, ["Bloodvenom Post, Felwood"] = true } } }
+-- (and places a journal's map learnt, in a version that tried)
+GussoMapDB = { flightsKnown = { ["Gusso-Firstborn"] = { ["Orgrimmar, Durotar"] = true, ["Bloodvenom Post, Felwood"] = true } },
+  dungeonPoints = { [2999] = { { { k = "in", x = 1, y = 2, u = 0.6, v = 0.2 } } } } }
 M.fire("ADDON_LOADED", "GussoMap")
 M.fire("PLAYER_LOGIN")
 local DB = GussoMapDB
+check(DB.dungeonPoints == nil, "places a journal's map learnt before: let go of")
 check(DB.questie == true and DB.dungeons == true and DB.flight == true and DB.share == true and DB.routes == false and DB.tfVendor == false,
   "the defaults")
 check(DB.flightTimes and DB.flightTimes["Bloodvenom Post, Felwood|Orgrimmar, Durotar"] == 258, "the measured flight times to start with")
@@ -1896,93 +1899,56 @@ do
   check(#M.errors == 0, "no errors")
 end
 
--- a dungeon the game has no map of (Forever's own): the journal's map learns where it lies from where
--- you've been on it: the way in as you come in, Shift+click where you stand, a boss as it falls
+-- a dungeon the game has no map of (Forever's own): the journal's map, zoomed and dragged as any, but
+-- where you are isn't looked for (nothing places its map in the dungeon): the game's navigation untouched
 do
   local Loc = ns.Locate
-  -- (the picture's truth: turned 20 degrees, 600 yards across it, its middle at 1500, 300)
-  local rot, scale, cx, cy = math.rad(20), 1 / 600, 1500, 300
-  local A, B = scale * math.cos(rot), scale * math.sin(rot)
-  local function toUV(x, y) return 0.5 + A * (x - cx) + B * (y - cy), 0.5 + B * (x - cx) - A * (y - cy) end
-  local function toXY(u, v)
-    local du, dv = u - 0.5, v - 0.5
-    local det = -(A * A + B * B)
-    return cx + (-A * du - B * dv) / det, cy + (-B * du + A * dv) / det
-  end
-  local ex, ey = 0.61236, 0.21436
   ForeverDungeonJournal_NS = { DB = { ["Ruins of Lordaeron"] = { bosses = { { name = "Witherfang" }, { name = "The Baron" } }, quests = {} } },
     DUNGEON_MAPS = { ["Ruins of Lordaeron"] = {
       floors = { { texture = "Interface\\AddOns\\ForeverDungeonJournal\\Media\\RuinsOfLordaeronMap", texBottom = 683 / 1024 } },
-      entrance = { floor = 1, x = ex, y = ey, angle = 180 },
+      entrance = { floor = 1, x = 0.61236, y = 0.21436, angle = 180 },
       bosses = { { name = "Witherfang", x = 0.704829, y = 0.368982 }, { name = "The Baron", x = 0.615743, y = 0.650449 } } } } }
   ForeverDungeonJournal_Toggle = function() end
-  GussoMapDB.dungeonPoints = nil
   M.taxi, M.facing, M.speed = ns.TaxiSpots, nil, 0
   M.instance, M.instanceKind, M.instanceID = true, "party", 2999
   M.best, M.pos = nil, nil
-  local wx, wy = toXY(ex, ey)
-  M.inside = { wx, wy, 60 }
+  M.inside = { 1500, 300, 60 }
+  M.stQuest, M.nav = 10, {}
   f:Hide()
   M.fire("PLAYER_ENTERING_WORLD")
   M.tick(0.02, 150)
-  local pts = GussoMapDB.dungeonPoints and GussoMapDB.dungeonPoints[2999] and GussoMapDB.dungeonPoints[2999][1]
-  check(pts and #pts == 1 and pts[1].k == "in" and math.abs(pts[1].x - wx) < 3 and math.abs(pts[1].y - wy) < 3 and not Loc.running,
-    "come in, standing at the way in: where it is, learnt (found a moment, then let go)")
-  check(M.nav.kind == nil and M.navAlpha[2] == 1, "the game's navigation given back")
-  -- the map opened: found, but the map knows one place only: Shift+click where you stand
+  local turns = M.navSwitches
   M.now = M.now + 61
   GussoMap_Toggle()
-  M.tick(0.02, 60)
-  check(D.frame:IsShown() and D.inst[1] == 2999 and D.mapDJ and Loc.state == "found" and not D.you.shown
-    and D.where.text.text:find("Once more", 1, true), "the journal's map open: found you, one more place to learn")
-  -- walked to the middle of the city; Shift+click there
-  local mu, mv = 0.45, 0.55
-  wx, wy = toXY(mu, mv)
-  M.inside = { wx, wy, 62 }
   M.tick(0.02, 150)
+  check(D.frame:IsShown() and D.inst[1] == 2999 and D.mapDJ and not D.frames, "Ruins of Lordaeron: the journal's map of it")
+  check(not Loc.running and Loc.state ~= "found" and not D.you.shown and not D.where.shown,
+    "where you are: not looked for, nothing said of it")
+  check(M.navSwitches == turns and M.nav.kind == nil and M.stQuest == 10 and M.navAlpha[2] ~= 0 and M.navAlpha[1] ~= 0,
+    "the game's navigation untouched (still the quest, its arrow shown)")
+  -- Shift+click on it: nothing (no place learnt any more)
   local es = D.art:GetEffectiveScale()
-  M.cursor = { (D.art:GetLeft() + mu * D.art:GetWidth()) * es, (D.art:GetTop() - mv * D.art:GetHeight()) * es }
+  M.cursor = { (D.art:GetLeft() + 0.45 * D.art:GetWidth()) * es, (D.art:GetTop() - 0.55 * D.art:GetHeight()) * es }
   M.shift = true
   D.area.scripts.OnMouseDown(D.area, "LeftButton")
   D.area.scripts.OnMouseUp(D.area, "LeftButton")
   M.shift = false
-  M.tick(0.02, 5)
-  pts = GussoMapDB.dungeonPoints[2999][1]
-  check(#pts == 2 and pts[2].k == "you" and D.frames and D.frames[1] and D.frames[1].aff, "Shift+click: a second place, the map's frame learnt")
-  -- elsewhere: shown where you are
-  local tu, tv = 0.3, 0.35
-  wx, wy = toXY(tu, tv)
-  M.inside = { wx, wy, 61 }
-  M.tick(0.02, 150)
-  local pt = D.you.points[1]
-  check(D.you.shown and pt and near(pt[4] / D.art.w, tu, 0.02) and near(-pt[5] / D.art.h, tv, 0.02),
-    ("you on the journal's map, where you are (%.3f, %.3f for %.3f, %.3f)"):format(pt and pt[4] / D.art.w or -1, pt and -pt[5] / D.art.h or -1, tu, tv))
+  M.tick(0.02, 30)
+  check(GussoMapDB.dungeonPoints == nil and not Loc.running and not D.you.shown and D.frame:IsShown(), "Shift+click: nothing learnt, nothing looked for")
+  -- the wheel still zooms it
+  local w0 = D.art:GetWidth()
+  D.area.scripts.OnMouseWheel(D.area, 1)
+  check(D.zoom > 1 and D.art:GetWidth() > w0, "the wheel zooms it")
   local said = #M.chat
   SlashCmdList.GUSSOMAP("where")
   local told = table.concat({ select(said + 1, unpack(M.chat)) }, "\n")
-  check(told:find("Ruins of Lordaeron (2999): the journal's map", 1, true) and told:find("finding you: found", 1, true)
-    and told:find("places learnt, a floor: 2", 1, true), "/gmap where: how it goes")
-  -- a boss falls: you're near where it stood; learnt too
-  wx, wy = toXY(0.704829, 0.368982)
-  M.inside = { wx + 3, wy - 2, 61 }
+  check(told:find("Ruins of Lordaeron (2999): the journal's map", 1, true) and told:find("not in Forever's own dungeons", 1, true),
+    "/gmap where: not in Forever's own dungeons")
+  -- a boss falls: killed this run, nothing else
   f:Hide()
-  M.tick(0.02, 10)
   M.fire("ENCOUNTER_END", 9001, "Witherfang", 1, 5, 1)
   M.tick(0.02, 150)
-  pts = GussoMapDB.dungeonPoints[2999][1]
-  check(#pts == 3 and pts[3].k == "boss" and not Loc.running, "a boss fallen: where it stood, learnt")
-  -- next time: where it lies known at once
-  M.inside = { toXY(0.5, 0.5) }
-  M.inside[3] = 60
-  M.now = M.now + 200
-  GussoMap_Toggle()
-  for _ = 1, 100 do
-    M.tick(0.02)
-    if D.you.shown then break end
-  end
-  pt = D.you.points[1]
-  check(D.you.shown and near(pt[4] / D.art.w, 0.5, 0.03) and near(-pt[5] / D.art.h, 0.5, 0.03), "opened again: you on it straight away")
-  f:Hide()
+  check(GussoMapDB.dungeonPoints == nil and not Loc.running and M.navSwitches == turns, "a boss fallen: nothing looked for")
   check(#M.errors == 0, "no errors")
   ForeverDungeonJournal_NS, ForeverDungeonJournal_Toggle = nil, nil
   M.inside, M.stQuest = nil, nil
