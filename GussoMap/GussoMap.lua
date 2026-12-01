@@ -21,7 +21,7 @@
 -- quests beside the map), Social.lua (guild and friends), Search.lua, Settings.lua.
 
 local ADDON_NAME, ns = ...
-local VERSION = "2.13.0"
+local VERSION = "2.14.0"
 
 local WORLD = 947
 local MEDIA = "Interface\\AddOns\\GussoMap\\Media\\"
@@ -2429,7 +2429,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     Bind.check()
   elseif event == "GROUP_ROSTER_UPDATE" then
     Over.rosterDirty = true
-  else
+  elseif not (event == "SUPER_TRACKING_CHANGED" and ns.Locate and ns.Locate.running) then
     Over.waypointDirty = true
   end
 end)

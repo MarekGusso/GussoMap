@@ -27,7 +27,7 @@ function IsShiftKeyDown() return M.shift end
 function IsInInstance() return M.instance or false end
 function UnitInParty() return false end
 function UnitInRaid() return nil end
-function GetUnitSpeed() return 0 end
+function GetUnitSpeed() return M.speed or 0 end
 M.group = {}
 function UnitExists(u) return u == "player" or M.group[u] ~= nil end
 function UnitIsUnit(a, b) return a == b end
@@ -48,7 +48,8 @@ function CreateVector2D(x, y) return { x = x, y = y, GetXY = function(self) retu
 RAID_CLASS_COLORS = { PALADIN = { r = 0.96, g = 0.55, b = 0.73 }, MAGE = { r = 0.25, g = 0.78, b = 0.92 } }
 C_ClassColor = { GetClassColor = function(c) return RAID_CLASS_COLORS[c] end }
 Enum = { UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3, Dungeon = 4, Micro = 5, Orphan = 6 },
-  GameRule = { WorldMapTrackingPinDisabled = 77 } }
+  GameRule = { WorldMapTrackingPinDisabled = 77 }, SuperTrackingMapPinType = { AreaPOI = 0, TaxiNode = 2 },
+  SuperTrackingType = { Quest = 0, UserWaypoint = 1, MapPin = 6 }, NavigationState = { Invalid = 0, Occluded = 1, InRange = 2, Disabled = 3 } }
 M.pinRule = false
 C_GameRules = { IsGameRuleActive = function(r) return r == 77 and M.pinRule end }
 UiMapPoint = { CreateFromCoordinates = function(m, x, y) return { uiMapID = m, position = CreateVector2D(x, y) } end }
@@ -57,6 +58,47 @@ C_SuperTrack = {
   SetSuperTrackedUserWaypoint = function(v) M.tracked = v end,
   IsSuperTrackingUserWaypoint = function() return M.tracked end,
 }
+-- the game's navigation inside a dungeon: M.inside = { x, y, z } (you, in its world's yards), M.taxi the
+-- flight masters' spots ({ x, y, z } by node); the distance to the map pin guided to, the last one's for
+-- M.navLag seconds after it's turned; M.noRoute[node]: 0 for that one; M.refuse[node]: not guided to.
+-- M.navSwitches counts the turns
+M.nav, M.navLag, M.noRoute, M.refuse, M.navSwitches, M.navAlpha = {}, tonumber(os.getenv("NAVLAG") or "") or 0.05, {}, {}, 0, {}
+M.navNoise = tonumber(os.getenv("NAVNOISE") or "") or 0   -- (yards either way, at random: NAVNOISE=1)
+M.navRound = os.getenv("NAVROUND") == "1"                -- (whole yards, as the screen shows them)
+local function pinDistance(id)
+  local p = M.inside and M.taxi and id and M.taxi[id]
+  if not p or M.noRoute[id] then return 0 end
+  local dx, dy, dz = M.inside[1] - p[1], M.inside[2] - p[2], M.inside[3] - p[3]
+  local d = math.sqrt(dx * dx + dy * dy + dz * dz) + (math.random() * 2 - 1) * M.navNoise
+  if M.navRound then d = math.floor(d + 0.5) end
+  return d
+end
+C_Navigation = {
+  GetDistance = function()
+    local n = M.nav
+    if not n.kind then return 0 end
+    if M.secretNav then return setmetatable({}, { __secret = true }) end
+    if n.prev and M.now - n.since < M.navLag then return pinDistance(n.prev) end
+    return pinDistance(n.id)
+  end,
+}
+C_SuperTrack.SetSuperTrackedMapPin = function(kind, id)
+  M.navSwitches = M.navSwitches + 1
+  if M.refuse[id] then
+    M.nav = {}
+    return
+  end
+  M.nav = { kind = kind, id = id, since = M.now, prev = M.nav.kind == kind and M.nav.id or nil }
+  M.stQuest, M.tracked = nil, false
+end
+C_SuperTrack.GetSuperTrackedMapPin = function() return M.nav.kind, M.nav.id end
+C_SuperTrack.ClearSuperTrackedMapPin = function() M.nav = {} end
+C_SuperTrack.GetHighestPrioritySuperTrackingType = function()
+  if M.nav.kind then return 6 end
+  if M.stQuest and M.stQuest > 0 then return 0 end
+  if M.tracked then return 1 end
+end
+SuperTrackedFrame = { SetTargetAlphaForState = function(_, state, a) M.navAlpha[state] = a end }
 M.bindings = { TOGGLEWORLDMAP = { "M" } }
 function GetBindingKey(cmd) local k = M.bindings[cmd] if k then return unpack(k) end end
 function SetOverrideBinding(owner, prio, key, cmd)

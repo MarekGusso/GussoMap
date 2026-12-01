@@ -2,6 +2,11 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.14.0
+
+- Where you are inside a dungeon or raid: your arrow on its map, on the floor you're on, found in under a second as the map opens and followed as you go – the map turns to the floor you're on (one you turn to by hand stays a while; a click on "You: …" brings you back). WoW Forever tells addons nothing of where you are inside, so while the map is open the game's navigation is turned to flight masters in turn and you're found from how far they are; what the game guided you to is put aside meanwhile and its arrow on the screen hidden, both back as the map closes. A setting.
+- The floor you're on, in a dungeon, also by the game's names for the places on each floor.
+
 ## 2.13.0
 
 - Your corpse while you're dead: on the map where the game has it, with Blizzard's own mark, at any zoom; out of view, an arrow at the map's edge points to it. Point at it for how far it is.

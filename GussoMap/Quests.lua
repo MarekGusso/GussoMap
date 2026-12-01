@@ -796,7 +796,7 @@ end
 -- goes; the waypoint taken off, by the game on arrival or by hand, the navigation's off too)
 local function followNav()
   local nav = Q.nav
-  if not nav then return end
+  if not nav or (ns.Locate and ns.Locate.running) then return end   -- (the game guided to flight masters meanwhile)
   local q = Q.byId(nav.id)
   if not q then
     Q.stopNav()
@@ -1846,6 +1846,8 @@ for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUE
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event)
+  -- (the game guided to flight masters in turn, finding you in a dungeon: none of it ours)
+  if event == "SUPER_TRACKING_CHANGED" and ns.Locate and ns.Locate.running then return end
   -- (items come in bursts as the game loads them, and your bags change often: only while the list is open)
   local open = UI.panel and UI.panel:IsShown()
   if (event == "GET_ITEM_INFO_RECEIVED" or event == "BAG_UPDATE_DELAYED") and not open then return end

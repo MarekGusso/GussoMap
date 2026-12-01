@@ -355,7 +355,7 @@ for line in io.lines(DIR .. "/GussoMap.toc") do
   line = line:gsub("\r", "")
   if line ~= "" and not line:match("^##") then files[#files + 1] = DIR .. "/" .. line:gsub("\\", "/") end
 end
-check(#files == 18, "the toc lists 18 files (" .. #files .. ")")
+check(#files == 20, "the toc lists 20 files (" .. #files .. ")")
 local ns = M.load(files, "GussoMap")
 check(ns.MapPlaces and ns.MapFlights and ns.MapDungeonMaps and ns.MapMinimap and ns.SEED, "OpenMap's data and the seed load")
 -- (someone who has played with it: the flight masters this character learned)
@@ -1706,6 +1706,135 @@ M.now = M.now + 61
 GussoMap_Toggle()
 M.tick(0.02, 5)
 check(not D.frame:IsShown(), "outside: the world")
+
+---------------------------------------------------------------------------------------------------
+-- where you are inside (Locate.lua): the game's navigation to flight masters, a moment each, read; you
+-- found from their distances, the arrow where you are on the floor you're on, the map after you as you go
+---------------------------------------------------------------------------------------------------
+do
+  local Loc = ns.Locate
+  local frames = ns.DungeonFrames and ns.DungeonFrames[329]
+  check(frames and frames[1] and frames[2] and #ns.DungeonFrames[33] == 7 and ns.TaxiSpots[11] and ns.TaxiSpots[11][4] == 0,
+    "the dungeons' frames and the flight masters' spots load")
+  local u, v = D.toPicture(frames[1], frames[1][3], frames[1][4])
+  local u2, v2 = D.toPicture(frames[1], frames[1][1], frames[1][2])
+  check(near(u, 0) and near(v, 0) and near(u2, 1) and near(v2, 1), "a floor's picture: north up, west left")
+  M.taxi = ns.TaxiSpots
+  M.facing = nil                                  -- (the game says nothing of it inside)
+  M.stQuest, M.tracked = 10, false                -- (a quest of yours the game guides you to)
+  M.subzone = nil
+  M.instance, M.instanceKind, M.instanceID = true, "party", 329
+  M.best, M.pos = nil, nil
+  M.inside = { 3500, -3300, 130 }                 -- (Crusader's Square: the first floor's)
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD")
+  M.now = M.now + 61
+  local switches = M.navSwitches
+  GussoMap_Toggle()
+  M.tick(0.02, 3)
+  check(D.frame:IsShown() and D.inst[1] == 329 and Loc.running and Loc.state == "finding", "the map opened in Stratholme: finding you")
+  check(D.where.shown and D.where.text.text:find("Finding where you are", 1, true), "it says so")
+  check(M.stQuest == nil and M.nav.kind == 2 and M.navAlpha[1] == 0 and M.navAlpha[2] == 0,
+    "the game guides to a flight master now, its arrow on the screen hidden, your quest put aside")
+  local t0 = M.now
+  for _ = 1, 100 do
+    M.tick(0.02)
+    if Loc.state == "found" then break end
+  end
+  local took = M.now - t0
+  check(Loc.state == "found" and took < 1, ("found, in %.2f s"):format(took))
+  M.tick(0.02, 50)
+  local x, y = Loc.get(M.now)
+  check(x and math.abs(x - 3500) < 1.5 and math.abs(y + 3300) < 1.5, ("where you are, to a yard or so (%.1f, %.1f)"):format(x or 0, y or 0))
+  local pu, pv = D.toPicture(frames[1], 3500, -3300)
+  local pt = D.you.points[1]
+  check(D.floorIdx == 1 and D.you.shown and pt and near(pt[4], pu * D.art.w, 2) and near(pt[5], -pv * D.art.h, 2),
+    "your mark on the floor's picture, where you are")
+  check(D.you.dot.shown and not D.you.arrow.shown, "standing: a dot (which way you face isn't known)")
+  check(D.hereIdx == 1 and D.floorText.text:find("you're here", 1, true) and not D.where.shown, "the floor you're on")
+  check(M.navSwitches - switches > 5, "the flight masters in turn (" .. (M.navSwitches - switches) .. " turns)")
+  -- running north: followed, the arrow pointing north
+  M.speed = 7
+  for _ = 1, 100 do
+    M.inside[1] = M.inside[1] + 7 * 0.02
+    M.tick(0.02)
+  end
+  x, y = Loc.get(M.now)
+  check(x and math.abs(x - M.inside[1]) < 3 and math.abs(y - M.inside[2]) < 3,
+    ("running: followed (%.1f yards off)"):format(x and math.sqrt((x - M.inside[1]) ^ 2 + (y - M.inside[2]) ^ 2) or -1))
+  local rot = D.you.arrow.rotation
+  check(D.you.arrow.shown and rot and math.abs(((rot + math.pi) % (2 * math.pi)) - math.pi) < 0.3, "the arrow points the way you run (north)")
+  M.speed = 0
+  M.tick(0.02, 20)
+  -- the other side of the city (the second floor's), suddenly: found again there, the map on that floor
+  M.inside = { 3700, -3800, 135 }
+  for _ = 1, 250 do
+    M.tick(0.02)
+    if D.floorIdx == 2 and Loc.state == "found" then break end
+  end
+  local again = M.now
+  M.tick(0.02, 50)
+  x, y = Loc.get(M.now)
+  check(Loc.state == "found" and D.floorIdx == 2 and D.hereIdx == 2 and x and math.abs(x - 3700) < 3 and math.abs(y + 3800) < 3,
+    "moved on: found again, the map on the floor you're on")
+  -- a floor turned to by hand stays (you elsewhere: said, a click back)
+  D.prev.scripts.OnClick(D.prev)
+  M.tick(0.02, 20)
+  check(D.floorIdx == 1 and not D.you.shown and D.where.shown and D.where.text.text:find("You: The Gauntlet", 1, true),
+    "a floor turned to stays; where you are said")
+  D.where.scripts.OnClick(D.where)
+  M.tick(0.02, 5)
+  check(D.floorIdx == 2 and D.you.shown, "a click: back to you")
+  -- a flight master with no way to it: another in its place, remembered
+  local cur = M.nav.id
+  M.noRoute[cur] = true
+  for _ = 1, 150 do M.tick(0.02) end
+  check(GussoMapDB.taxiBad and GussoMapDB.taxiBad[cur] and GussoMapDB.taxiBad[cur] >= 1 and Loc.state == "found",
+    "a flight master the game says 0 for: dropped, remembered; you still found")
+  M.noRoute[cur] = nil
+  -- closed: your quest guided to again, the arrow on the screen back; the place kept
+  f:Hide()
+  check(not Loc.running and M.stQuest == 10 and M.nav.kind == nil and M.navAlpha[1] == 0.6 and M.navAlpha[2] == 1,
+    "the map closed: your quest guided to again, the game's arrow back")
+  M.now = M.now + 10
+  GussoMap_Toggle()
+  local t1 = M.now
+  for _ = 1, 50 do
+    M.tick(0.02)
+    if Loc.state == "found" then break end
+  end
+  check(Loc.running and Loc.state == "found" and M.now - t1 < 0.5 + 2 * M.navLag,
+    ("open again a moment later: found from where you were, in %.2f s"):format(M.now - t1))
+  M.tick(0.02, 60)
+  x, y = Loc.get(M.now)
+  check(x and math.abs(x - 3700) < 3 and D.you.shown, "and where you are")
+  -- you have the game guide you to something else meanwhile: finding you stops, that's left be
+  C_SuperTrack.SetSuperTrackedQuestID(55)
+  M.nav = {}
+  M.tick(0.02, 30)
+  check(Loc.state == "paused" and D.where.text.text:find("guides you elsewhere", 1, true) and M.navAlpha[2] == 1,
+    "the game guided elsewhere by you: finding you stops, its arrow shown")
+  local turns = M.navSwitches
+  M.tick(0.02, 30)
+  check(M.navSwitches == turns, "and it isn't turned back")
+  f:Hide()
+  check(M.stQuest == 55 and not Loc.running, "closed: yours left as it is")
+  -- the setting off: none of it
+  GussoMapAPI.Set("dungeonLocate", false)
+  M.now = M.now + 200
+  GussoMap_Toggle()
+  M.tick(0.02, 20)
+  check(D.frame:IsShown() and not Loc.running and not D.you.shown and M.stQuest == 55, "the setting off: the game's navigation left alone")
+  GussoMapAPI.Set("dungeonLocate", true)
+  M.tick(0.02, 3)
+  check(Loc.running, "on again: finding you")
+  f:Hide()
+  check(#M.errors == 0, "no errors")
+  M.inside, M.speed, M.stQuest = nil, 0, nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD")
+end
 
 ---------------------------------------------------------------------------------------------------
 -- its own settings: the gear in the title bar, /gmap settings

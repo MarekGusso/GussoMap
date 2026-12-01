@@ -53,6 +53,8 @@ local LIST = {
     "Their entrances, with levels coloured for yours. Click one: its map, bosses, loot and quests." },
   { "check", "dungeonInside", "Dungeon map inside a dungeon",
     "Opened in a dungeon or raid, the map shows its own map on the floor you're on, the bosses killed this run and their loot." },
+  { "check", "dungeonLocate", "Where you are inside",
+    "Your arrow on the dungeon's map, and the map on the floor you're on. The game tells addons nothing of where you are inside, so while the map is open its navigation is turned to flight masters in turn, a moment each, and you're found by how far they are: what it guided you to is put aside and its arrow on the screen hidden meanwhile, both back as the map closes. Turn the game's arrow to something yourself while it's open and finding you stops." },
   { "check", "flight", "Flight masters, routes and times",
     "The ones you know green, the rest grey. Click one, then another: the route and the flight time (measured on your own flights)." },
   { "pair", { "check", "boats", "Boats", "Boats and airships. Click one: the map at the other end." },

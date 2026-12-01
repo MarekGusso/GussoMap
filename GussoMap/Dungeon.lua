@@ -12,14 +12,18 @@
 -- Forever's own dungeons (Blackmaw Hold, the Drowned City, ...) have no map in the game: theirs is the
 -- journal's (its pictures, read from its own folder, never copied here; its bosses where it has them,
 -- the way in, the ways between the floors), only with the journal installed.
--- Forever doesn't tell addons where you are inside, so there's no arrow there: the floor you're on is
--- marked. The wheel or the arrows turn the floors; right-click or "Spat" goes back to the world.
+-- Inside, where you are on it (Locate.lua: the game tells addons nothing of it there, so it's measured
+-- by the game's navigation to flight masters while the map is open): your arrow on the floor you're on,
+-- the map following you from floor to floor (turned by hand, it stays a while). The floor you're on is
+-- marked also by the game's names for the place you're in (DungeonFrames.lua). The wheel or the arrows
+-- turn the floors; right-click or "< Back" goes back to the world.
 
 local _, ns = ...
 local Geo, UI, Map, Marks, Hover = ns.Geo, ns.UI, ns.Map, ns.Marks, ns.Hover
 local plain, call, clamp, sound = ns.plain, ns.call, ns.clamp, ns.sound
 
 ns.DEFAULTS.dungeonInside = true
+ns.DEFAULTS.dungeonLocate = true
 ns.DEFAULTS.dungeonTab = "bosses"
 
 local D = { rows = {}, pins = {}, spots = {}, expanded = {} }
@@ -28,6 +32,7 @@ ns.Dungeon = D
 local CARD_W = 250
 local PIC_W, PIC_H = 1002, 668        -- a floor's picture: 4 x 3 tiles of 256, this much of them
 local RUN_GAP = 30 * 60               -- out of the dungeon this long: the next time in is a new run
+local FOLLOW_AFTER = 20               -- seconds a floor turned to by hand stays, before the map follows you again
 -- the floor a wing opens on (a wing is an instance of its own in the group finder)
 local WING_FLOORS = {
   ["Dire Maul - East"] = "Warpwood Quarter", ["Dire Maul - West"] = "Capital Gardens", ["Dire Maul - North"] = "Gordok Commons",
@@ -333,9 +338,47 @@ end
 
 local function same(a, b) return type(a) == "string" and type(b) == "string" and a:lower() == b:lower() end
 
--- the floor you're on: by the name of the map you're on, or of the place, or its place among the
--- game's floors
-function D.hereFloor(floors)
+-- the game's names for the places on each floor (DungeonFrames.lua, and the floor's own): name -> { floor
+-- = true }, a name every floor has left out (it says nothing of which)
+local nameIndex = {}
+local function namesOf(key, floors)
+  local idx = nameIndex[key]
+  if idx then return idx end
+  idx = {}
+  local frames = ns.DungeonFrames and ns.DungeonFrames[key]
+  local function add(name, i)
+    if type(name) ~= "string" or name == "" then return end
+    name = plainName(name)
+    idx[name] = idx[name] or {}
+    idx[name][i] = true
+  end
+  for i, fl in ipairs(floors or {}) do
+    add(fl.name, i)
+    local fr = frames and frames[i]
+    for _, n in ipairs(fr and fr.names or {}) do add(n, i) end
+  end
+  for name, set in pairs(idx) do
+    local n = 0
+    for _ in pairs(set) do n = n + 1 end
+    if n >= #(floors or {}) and n > 1 then idx[name] = nil end
+  end
+  nameIndex[key] = idx
+  return idx
+end
+
+-- the floors the game's name for where you are points to (the place, the minimap's): { floor = true }
+local function namedFloors(key, floors)
+  local idx, out = namesOf(key, floors), {}
+  for _, n in ipairs({ plain(call(GetSubZoneText)), plain(call(GetMinimapZoneText)) }) do
+    local set = type(n) == "string" and n ~= "" and idx[plainName(n)]
+    for i in pairs(set or {}) do out[i] = true end
+  end
+  return out
+end
+
+-- the floor you're on: by the name of the map you're on, or of the place (and the places on each floor,
+-- DungeonFrames.lua), or its place among the game's floors
+function D.hereFloor(floors, key)
   if not floors then return end
   local best = plain(call(C_Map.GetBestMapForUnit, "player"))
   local names, members, order = {}, nil, nil
@@ -358,6 +401,14 @@ function D.hereFloor(floors)
       if same(fl.name, n) then return i end
     end
   end
+  if key and not floors.dj then
+    local only
+    for i in pairs(namedFloors(key, floors)) do
+      if only then only = false break end
+      only = i
+    end
+    if only then return only end
+  end
   -- (the journal's floors aren't the game's: by name only)
   if order and not floors.dj and type(members) == "table" and #members == #floors then return order end
 end
@@ -375,7 +426,7 @@ function D.here()
   if #list == 0 then return end
   local inst = list[1]
   local floors = D.floorsFor(inst)
-  local idx = D.hereFloor(floors)
+  local idx = D.hereFloor(floors, inst[1])
   local fl = idx and floors[idx]
   if fl and #list > 1 then
     for _, c in ipairs(list) do
@@ -511,6 +562,43 @@ function D.build()
   prev:SetScript("OnClick", function() D.turn(-1) end)
   nxt:SetScript("OnClick", function() D.turn(1) end)
   D.prev, D.next, D.floorText = prev, nxt, floor
+  -- how finding you goes, or the floor you're on when another's shown (a click: to it)
+  local where = CreateFrame("Button", nil, f)
+  where:SetHeight(18)
+  where:SetPoint("LEFT", nxt, "RIGHT", 16, 0)
+  where.text = where:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+  where.text:SetPoint("LEFT", where, "LEFT", 0, 0)
+  where:SetScript("OnClick", function()
+    if D.youIdx then
+      D.manualAt = nil
+      D.show(D.youIdx)
+      sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
+    end
+  end)
+  D.where = where
+  -- you on the floor: the arrow, a dot while which way you face isn't known yet, a ping as you're found
+  local you = CreateFrame("Frame", nil, art)
+  you:SetSize(1, 1)
+  you:SetFrameLevel(art:GetFrameLevel() + 20)
+  you:Hide()
+  you.arrow = you:CreateTexture(nil, "OVERLAY", nil, 3)
+  you.arrow:SetTexture(ns.MEDIA .. "Player")
+  you.arrow:SetSize(30, 30)
+  you.arrow:SetPoint("CENTER", you, "CENTER", 0, 0)
+  you.dot = you:CreateTexture(nil, "OVERLAY", nil, 2)
+  you.dot:SetTexture(ns.MEDIA .. "Dot")
+  you.dot:SetVertexColor(1, 0.82, 0.15)
+  you.dot:SetSize(14, 14)
+  you.dot:SetPoint("CENTER", you, "CENTER", 0, 0)
+  you.ping = you:CreateTexture(nil, "OVERLAY", nil, 1)
+  you.ping:SetTexture("Interface\\minimap\\UI-Minimap-Ping-Expand")
+  you.ping:SetPoint("CENTER", you, "CENTER", 0, 0)
+  you.ping:Hide()
+  D.you = you
+  f:SetScript("OnHide", function()
+    if ns.Locate then ns.Locate.stop() end
+    you:Hide()
+  end)
 
   -- the card: the dungeon, then its bosses or its quests
   local card = CreateFrame("Frame", nil, f)
@@ -648,6 +736,7 @@ local function spotFor(n)
   b:SetScript("OnClick", function(self)
     if self.spot.to then
       GameTooltip:Hide()
+      D.manualAt = GetTime()
       D.show(self.spot.to)
       sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
     end
@@ -773,9 +862,151 @@ function D.layout()
   for i = k + 1, #D.spots do D.spots[i]:Hide() end
 end
 
+---------------------------------------------------------------------------------------------------
+-- you on it (Locate.lua): where on the floor's picture a place of the instance's world is, the floor
+-- you're on, the arrow there
+---------------------------------------------------------------------------------------------------
+-- a place (yards: x north, y west) on a floor's picture, 0..1 across and down
+function D.toPicture(fr, x, y)
+  local u = (fr[4] - y) / (fr[4] - fr[2])
+  local v = (fr[3] - x) / (fr[3] - fr[1])
+  if fr[5] then u, v = fr[5] + u * (fr[7] - fr[5]), fr[6] + v * (fr[8] - fr[6]) end
+  return u, v
+end
+
+-- the floor you're on: of the floors whose picture has you, the one the game's name for the place says,
+-- else the one shown, else the smallest
+function D.floorAt(x, y)
+  local frames, here = D.frames, {}
+  for i, fr in ipairs(frames or {}) do
+    if fr and x >= fr[1] - 5 and x <= fr[3] + 5 and y >= fr[2] - 5 and y <= fr[4] + 5 then here[#here + 1] = i end
+  end
+  if #here <= 1 then return here[1] end
+  local named = namedFloors(D.inst[1], D.floors)
+  local pick
+  for _, i in ipairs(here) do
+    if named[i] and (not pick or i == D.floorIdx) then pick = i end
+  end
+  if pick then return pick end
+  for _, i in ipairs(here) do
+    if i == D.floorIdx then return i end
+  end
+  local best, area
+  for _, i in ipairs(here) do
+    local fr = frames[i]
+    local a = (fr[3] - fr[1]) * (fr[4] - fr[2])
+    if not area or a < area then best, area = i, a end
+  end
+  return best
+end
+
+-- the dungeon's entrance's continent (0, 1)
+local function continentOf(inst)
+  for _, e in ipairs(ns.MapPlaces and ns.MapPlaces.instances or {}) do
+    for _, c in ipairs(e[4]) do
+      if c == inst or c[1] == inst[1] then return e[1] end
+    end
+  end
+end
+
+-- finding you started as the map opens inside (the setting), stopped as it closes (D.frame's OnHide)
+function D.startLocate()
+  if not ns.Locate then return end
+  local db = ns.db()
+  if not (D.inside and D.frames and db and db.dungeonLocate ~= false) then return ns.Locate.stop() end
+  ns.Locate.start(D.inst[1], D.frames, continentOf(D.inst))
+end
+
+local WHERE = {
+  finding = "|cff999999Finding where you are...|r",
+  paused = "|cff999999The game guides you elsewhere: where you are isn't measured|r",
+  none = "|cff999999No flight master answers: where you are can't be found here|r",
+}
+local function sayWhere(text)
+  local w = D.where
+  if w.said == text then return end
+  w.said = text
+  w.text:SetText(text or "")
+  w:SetWidth(math.max(10, (w.text:GetStringWidth() or 0) + 4))
+  w:SetShown(text ~= nil)
+  w:EnableMouse(text ~= nil and text:find("You:", 1, true) ~= nil)
+end
+
+-- each frame while the map's open: the arrow where you are, the map on your floor
+function D.locate(now)
+  local you, L = D.you, ns.Locate
+  if not (you and L and L.running and D.frames and D.inst and L.key == D.inst[1]) then
+    if you then you:Hide() end
+    if D.where then sayWhere(nil) end
+    return
+  end
+  local x, y, _, face = L.get(now)
+  if not x then
+    you:Hide()
+    sayWhere(WHERE[L.state])
+    return
+  end
+  local idx = D.floorAt(x, y)
+  D.youIdx = idx
+  local byHand = D.manualAt and now - D.manualAt < FOLLOW_AFTER
+  if idx and idx ~= D.floorIdx and not byHand then
+    D.hereIdx = idx
+    D.show(idx)
+  elseif idx and idx ~= D.hereIdx then
+    D.hereIdx = idx
+    D.show(D.floorIdx)    -- (the floor's name: you're here, or not)
+  end
+  local fr = idx and idx == D.floorIdx and D.frames[idx]
+  if not fr then
+    you:Hide()
+    local fl = idx and D.floors[idx]
+    sayWhere(fl and ("You: " .. (fl.name or ("floor " .. idx)) .. "  |cff999999(click)|r") or nil)
+    return
+  end
+  sayWhere(nil)
+  local u, v = D.toPicture(fr, x, y)
+  local w, h = D.art:GetWidth() or 0, D.art:GetHeight() or 0
+  you:ClearAllPoints()
+  you:SetPoint("CENTER", D.art, "TOPLEFT", clamp(u, 0, 1) * w, -clamp(v, 0, 1) * h)
+  if face then
+    you.arrow:SetRotation(face)
+    you.arrow:Show()
+    you.dot:Hide()
+  else
+    you.arrow:Hide()
+    you.dot:Show()
+  end
+  -- (a ping as you're found)
+  local since = L.foundAt and now - L.foundAt
+  if since and since < 1.2 then
+    local p = since / 1.2
+    you.ping:SetSize(16 + 90 * p, 16 + 90 * p)
+    you.ping:SetAlpha((1 - p) * 0.9)
+    you.ping:Show()
+  else
+    you.ping:Hide()
+  end
+  you:Show()
+end
+
+table.insert(ns.hooks.tick, function(now)
+  if D.frame and D.frame:IsShown() then D.locate(now) end
+end)
+
+table.insert(ns.hooks.setting, function(key)
+  if key ~= "dungeonLocate" or not (D.frame and D.frame:IsShown()) then return end
+  local db = ns.db()
+  if db.dungeonLocate == false then
+    if ns.Locate then ns.Locate.stop() end
+  else
+    D.startLocate()
+  end
+end)
+
 function D.turn(step)
   local floors = D.floors
   if not floors or #floors < 2 then return end
+  D.manualAt = GetTime()
   D.show(clamp(D.floorIdx + step, 1, #floors))
 end
 
@@ -861,7 +1092,10 @@ end
 
 -- a boss's drops, opened under it in the card (and its floor turned to)
 function D.showLoot(boss)
-  if boss.at and boss.at[1] ~= D.floorIdx then D.show(boss.at[1]) end
+  if boss.at and boss.at[1] ~= D.floorIdx then
+    D.manualAt = GetTime()
+    D.show(boss.at[1])
+  end
   if boss.loot then
     D.expanded[boss.name] = not D.expanded[boss.name]
     ns.db().dungeonTab = "bosses"
@@ -1113,7 +1347,9 @@ function D.open(inst, opts)
   D.spotList = D.mapDJ and DJ.spots(D.mapDJ, D.floors) or nil
   local asked = opts.floor and D.floors and D.floors[opts.floor] and opts.floor or nil
   D.inside = D.instanceID() == inst[1] and inst[1] or nil
-  D.hereIdx = D.inside and (asked or D.hereFloor(D.floors)) or nil
+  D.frames = not D.mapDJ and ns.DungeonFrames and ns.DungeonFrames[inst[1]] or nil
+  D.youIdx, D.manualAt = nil, nil
+  D.hereIdx = D.inside and (asked or D.hereFloor(D.floors, inst[1])) or nil
   D.bosses = D.collect(inst)
   D.expanded = {}
   -- the floor: the one asked for, the one you're on, a wing's own, the way in's (the journal's), else
@@ -1136,6 +1372,7 @@ function D.open(inst, opts)
   D.frame:Show()
   UI.title:SetText(inst[2])
   D.show(first or 1)
+  D.startLocate()
   D.scroll:SetVerticalScroll(0)
   D.card_()
   sound("IG_QUEST_LOG_OPEN")
@@ -1152,6 +1389,7 @@ end
 
 function D.close()
   if not (D.frame and D.frame:IsShown()) then return end
+  if ns.Locate then ns.Locate.stop() end
   lowerQuest()
   D.frame:Hide()
   GameTooltip:Hide()
@@ -1170,6 +1408,7 @@ table.insert(ns.hooks.show, function()
 end)
 
 table.insert(ns.hooks.hide, function()
+  if ns.Locate then ns.Locate.stop() end
   if D.frame and D.frame:IsShown() then
     lowerQuest()
     D.frame:Hide()
@@ -1189,8 +1428,9 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, _, _, a5)
   else
     D.track()
     -- (in the dungeon, its map open: the floor you've come to)
-    if D.frame and D.frame:IsShown() and D.inside and D.inside == D.instanceID() then
-      local idx = D.hereFloor(D.floors)
+    if D.frame and D.frame:IsShown() and D.inside and D.inside == D.instanceID()
+      and not (ns.Locate and ns.Locate.state == "found") then
+      local idx = D.hereFloor(D.floors, D.inst and D.inst[1])
       if idx and idx ~= D.hereIdx then
         D.hereIdx = idx
         D.show(idx)
