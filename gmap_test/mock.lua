@@ -48,7 +48,7 @@ function CreateVector2D(x, y) return { x = x, y = y, GetXY = function(self) retu
 RAID_CLASS_COLORS = { PALADIN = { r = 0.96, g = 0.55, b = 0.73 }, MAGE = { r = 0.25, g = 0.78, b = 0.92 } }
 C_ClassColor = { GetClassColor = function(c) return RAID_CLASS_COLORS[c] end }
 Enum = { UIMapType = { Cosmic = 0, World = 1, Continent = 2, Zone = 3, Dungeon = 4, Micro = 5, Orphan = 6 },
-  GameRule = { WorldMapTrackingPinDisabled = 77 } }
+  GameRule = { WorldMapTrackingPinDisabled = 77 }, PingTextureType = { Center = 0, Expand = 1, Rotation = 2 } }
 M.pinRule = false
 C_GameRules = { IsGameRuleActive = function(r) return r == 77 and M.pinRule end }
 UiMapPoint = { CreateFromCoordinates = function(m, x, y) return { uiMapID = m, position = CreateVector2D(x, y) } end }
@@ -443,13 +443,37 @@ local function insecureAction(f)
   end
 end
 local TEMPLATES = { UIPanelCloseButtonNoScripts = true, InsecureActionButtonTemplate = insecureAction }
+-- the game's UnitPositionFrame (it draws the units it's given where they are, by itself): what it's told.
+-- M.noUnitFrames: a client without it
+local function unitPositionFrame(f)
+  f.units = {}
+  function f:SetUiMapID(id) assert(type(id) == "number", "SetUiMapID: a map's ID"); self.uiMap = id end
+  function f:GetUiMapID() return self.uiMap end
+  function f:ClearUnits() self.adding = {} end
+  function f:AddUnit(unit, asset, w, h, r, g, b, a, sub, facing)
+    assert(type(unit) == "string" and type(asset) == "string", "AddUnit: a unit and its texture")
+    self.adding = self.adding or {}
+    self.adding[#self.adding + 1] = { unit = unit, asset = asset, w = w, h = h, r = r, g = g, b = b, a = a, sub = sub, facing = facing }
+  end
+  function f:FinalizeUnits() self.units, self.adding = self.adding or {}, nil end
+  function f:SetPlayerPingTexture(kind, asset) self.pingTex = self.pingTex or {}; self.pingTex[kind] = asset end
+  function f:SetPlayerPingScale(s) self.pingScale = s end
+  function f:StartPlayerPing() self.pings = (self.pings or 0) + 1 end
+  function f:StopPlayerPing() end
+end
+M.unitFrames = 0
 WOW_PROJECT_ID = nil
 function CreateFrame(kind, name, parent, template)
   if template and not TEMPLATES[template] then error("unknown template " .. template) end
+  if kind == "UnitPositionFrame" and M.noUnitFrames then error("CreateFrame: Unknown frame type 'UnitPositionFrame'") end
   local f = newRegion(kind, parent)
   f.name = name
   if name then _G[name] = f end
   if type(TEMPLATES[template]) == "function" then TEMPLATES[template](f) end
+  if kind == "UnitPositionFrame" then
+    unitPositionFrame(f)
+    M.unitFrames = M.unitFrames + 1
+  end
   M.frames[#M.frames + 1] = f
   return f
 end

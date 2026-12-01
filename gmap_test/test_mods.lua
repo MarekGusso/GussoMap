@@ -1510,6 +1510,12 @@ M.fire("PLAYER_ENTERING_WORLD")
 GussoMap_Toggle()
 M.tick(0.02, 5)
 check(D.frame:IsShown() and D.inst[1] == 389 and D.inside == 389, "the map opened in Ragefire Chasm: its map")
+do
+  local you = D.You.frame
+  check(you and you:IsVisible() and you.uiMap == 2000 and #you.units == 1 and you.units[1].unit == "player",
+    "you on it: the game's own frame draws you, told the floor's map (one floor: the map you're on)")
+  check(you.pings == 1, "a ping on you as it opens")
+end
 check(D.djButton.shown and D.journalKey == "Ragefire Chasm", "the journal has it: its book")
 local function cardText()
   local t = {}
@@ -1604,6 +1610,100 @@ f:Hide()
 GussoMapAPI.Set("dungeonInside", true)
 M.instance, M.instanceKind, M.instanceID = false, nil, nil
 M.fire("PLAYER_ENTERING_WORLD")
+
+-- a dungeon of floors: you on the one you're on (the game's own frame draws you, told the floor's map
+-- and who, never where), your group, the map following you from floor to floor
+do
+  local DM_GROUP = { { mapID = 291, relativeHeightIndex = 0, name = "The Deadmines" }, { mapID = 292, relativeHeightIndex = 1, name = "Ironclad Cove" } }
+  C_Map.GetMapGroupID = function(id) if id == 291 or id == 292 then return 50 end end
+  C_Map.GetMapGroupMembersInfo = function(g) if g == 50 then return M.dmGroup or DM_GROUP end end
+  M.hideIcons = {}
+  C_Map.GetMapDisplayInfo = function(id) return M.hideIcons[id] == true end
+  M.now = M.now + 61
+  M.instance, M.instanceKind, M.instanceID = true, "party", 36
+  M.best, M.pos = 291, nil
+  local pinged = D.You.frame and D.You.frame.pings or 0
+  M.fire("PLAYER_ENTERING_WORLD")
+  GussoMap_Toggle()
+  M.tick(0.02, 5)
+  local you = D.You.frame
+  check(D.frame:IsShown() and D.inst[1] == 36 and D.floorIdx == 1 and D.hereIdx == 1 and D.floorText.text:find("you're here", 1, true),
+    "the Deadmines: the floor you're on")
+  check(you and you.kind == "UnitPositionFrame" and you:IsVisible() and you.uiMap == 291, "you on it: the game's frame, told the floor's map")
+  local p1, p2 = you.points[1], you.points[2]
+  check(p1 and p2 and p1[2] == D.art and p1[1] == "TOPLEFT" and p2[2] == D.art and p2[1] == "BOTTOMRIGHT" and you.parent == D.art,
+    "over the floor's picture, corner to corner (its art is that map's)")
+  check(#you.units == 1 and you.units[1].unit == "player" and you.units[1].asset == "UI-WorldMapArrow" and you.units[1].facing == true,
+    "you: the game's arrow, facing your way")
+  check(you.mouse == false and you.level > D.art.level, "over the bosses, the clicks still theirs")
+  check(you.pings == pinged + 1 and you.pingTex and you.pingTex[1] == "Interface\\minimap\\UI-Minimap-Ping-Expand", "a ping on you as it opens, the game's")
+  M.group.party1 = { name = "Grunt", map = 292 }
+  M.fire("GROUP_ROSTER_UPDATE")
+  local g1 = you.units[2]
+  check(#you.units == 2 and g1.unit == "party1" and g1.asset == "WhiteCircle-RaidBlips" and g1.facing == false and near(g1.r, 0.96) and g1.w < 27,
+    "your group: a dot each, in its class's colour")
+  D.next.scripts.OnClick(D.next)
+  check(D.floorIdx == 2 and you:IsVisible() and you.uiMap == 292 and not D.floorText.text:find("you're here", 1, true),
+    "the next floor: its map (your group there)")
+  D.prev.scripts.OnClick(D.prev)
+  check(D.floorIdx == 1 and you.uiMap == 291 and you.pings == pinged + 1, "and back")
+  M.best = 292
+  M.tick(0.3, 3)
+  check(D.floorIdx == 2 and D.hereIdx == 2 and you.uiMap == 292 and you.pings == pinged + 2 and D.floorText.text:find("you're here", 1, true),
+    "down to Ironclad Cove with no word from the game: the map follows you, a ping")
+  M.hideIcons[292] = true
+  D.show(2)
+  check(not you:IsShown(), "a map the game shows no one on: nothing")
+  M.hideIcons[292] = nil
+  D.show(2)
+  check(you:IsShown() and M.unitFrames == 1 and #you.units == 2 and you.uiMap == 292, "back again: the same frame, told again who's on it")
+  -- the floors' names the game's not (another language): by their order, as many as they are
+  f:Hide()
+  M.dmGroup = { { mapID = 291, relativeHeightIndex = 0, name = "Las Minas" }, { mapID = 292, relativeHeightIndex = 1, name = "Cala" } }
+  GussoMap_Toggle()
+  M.tick(0.02, 3)
+  check(D.floorIdx == 2 and D.hereIdx == 2 and you:IsVisible() and you.uiMap == 292, "the names not the game's: by order")
+  f:Hide()
+  M.dmGroup = { { mapID = 291, name = "Las Minas" } }
+  GussoMap_Toggle()
+  M.tick(0.02, 3)
+  check(D.frame:IsShown() and not you:IsShown(), "nor as many: no map for a floor, nothing drawn")
+  f:Hide()
+  M.dmGroup = nil
+  M.group.party1 = nil
+  M.fire("GROUP_ROSTER_UPDATE")
+  -- out of it, a click on its entrance: its map, no one on it
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best = 1411
+  M.fire("PLAYER_ENTERING_WORLD")
+  GussoMap_Toggle()
+  M.tick(0.02, 3)
+  local dmPlace
+  for _, e in ipairs(ns.MapPlaces.instances) do
+    for _, inst in ipairs(e[4]) do if inst[1] == 36 then dmPlace = inst end end
+  end
+  D.open(dmPlace)
+  check(D.frame:IsShown() and D.inside == nil and not you:IsShown(), "from outside: no one on it")
+  D.close()
+  f:Hide()
+  -- a game without that frame: as before, the floor you're on marked, no errors
+  M.noUnitFrames = true
+  D.You.frame = nil
+  M.instance, M.instanceKind, M.instanceID = true, "party", 36
+  M.best = 291
+  M.fire("PLAYER_ENTERING_WORLD")
+  M.now = M.now + 61
+  GussoMap_Toggle()
+  M.tick(0.3, 3)
+  check(D.frame:IsShown() and D.You.frame == false and D.floorText.text:find("you're here", 1, true) and #M.errors == 0,
+    "a game without the frame: the floor you're on marked, no errors")
+  f:Hide()
+  M.noUnitFrames = nil
+  D.You.frame = you
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best = 2000
+  M.fire("PLAYER_ENTERING_WORLD")
+end
 
 -- a dungeon the game has no map of (Forever's own): the journal's pictures of its floors, its bosses
 -- where it has them, the way in, the ways between the floors; ours where the game has one
