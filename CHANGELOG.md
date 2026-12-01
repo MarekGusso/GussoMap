@@ -2,10 +2,6 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
-## 2.14.0
-
-- Inside a dungeon or raid, you on its map as on Blizzard's: your arrow where you are, facing your way, and your group's dots in their class colours – drawn by the game itself – and the map follows you from floor to floor.
-
 ## 2.13.0
 
 - Your corpse while you're dead: on the map where the game has it, with Blizzard's own mark, at any zoom; out of view, an arrow at the map's edge points to it. Point at it for how far it is.

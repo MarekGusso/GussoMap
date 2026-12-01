@@ -12,11 +12,8 @@
 -- Forever's own dungeons (Blackmaw Hold, the Drowned City, ...) have no map in the game: theirs is the
 -- journal's (its pictures, read from its own folder, never copied here; its bosses where it has them,
 -- the way in, the ways between the floors), only with the journal installed.
--- Inside, you're on it as on the game's own map: its arrow where you are, facing your way, and your
--- group's dots, drawn by the game's own frame for them (Forever tells addons no one's position there,
--- and this needs none: only the floor's map); the floor you're on is marked, and the map follows you
--- from floor to floor. The wheel or the arrows turn the floors; right-click or "< Back" goes back to
--- the world.
+-- Forever doesn't tell addons where you are inside, so there's no arrow there: the floor you're on is
+-- marked. The wheel or the arrows turn the floors; right-click or "Spat" goes back to the world.
 
 local _, ns = ...
 local Geo, UI, Map, Marks, Hover = ns.Geo, ns.UI, ns.Map, ns.Marks, ns.Hover
@@ -336,49 +333,11 @@ end
 
 local function same(a, b) return type(a) == "string" and type(b) == "string" and a:lower() == b:lower() end
 
--- the game's map (uiMapID) of each floor: the floors of the map you're on, matched by name, else by
--- their order where there are as many; one floor: the map you're on. (none for the journal's pictures,
--- nor when the game has you on a map of the world)
-function D.floorMaps(floors)
-  local out = {}
-  if not floors or floors.dj then return out end
-  local best = plain(call(C_Map.GetBestMapForUnit, "player"))
-  if type(best) ~= "number" then return out end
-  local info = Geo.info(best)
-  local kind = info and plain(info.mapType)
-  if type(kind) == "number" and kind < 4 then return out end   -- (a continent's, a zone's: not the dungeon's)
-  local group = C_Map.GetMapGroupID and plain(call(C_Map.GetMapGroupID, best))
-  local members = group and call(C_Map.GetMapGroupMembersInfo, group)
-  if type(members) ~= "table" or #members == 0 then
-    if #floors == 1 then out[1] = best end
-    return out
-  end
-  local ids, named = {}, false
-  for i, m in ipairs(members) do
-    local id = type(m) == "table" and plain(m.mapID)
-    ids[i] = type(id) == "number" and id or nil
-    for j, fl in ipairs(floors) do
-      if ids[i] and not out[j] and same(fl.name, type(m) == "table" and plain(m.name) or nil) then
-        out[j], named = ids[i], true
-      end
-    end
-  end
-  if not named and #members == #floors then
-    for i = 1, #floors do out[i] = ids[i] end
-  end
-  return out
-end
-
--- the floor you're on: the one whose map you're on; else by the name of the map you're on, or of the
--- place, or its place among the game's floors
+-- the floor you're on: by the name of the map you're on, or of the place, or its place among the
+-- game's floors
 function D.hereFloor(floors)
   if not floors then return end
   local best = plain(call(C_Map.GetBestMapForUnit, "player"))
-  if best then
-    for i, id in pairs(D.floorMaps(floors)) do
-      if id == best then return i end
-    end
-  end
   local names, members, order = {}, nil, nil
   if best then
     local group = C_Map.GetMapGroupID and plain(call(C_Map.GetMapGroupID, best))
@@ -733,106 +692,13 @@ local function nextBoss()
   end
 end
 
----------------------------------------------------------------------------------------------------
--- you on the floor, and your group: the game's own frame for it (its world map's) draws the arrow where
--- you are, facing your way, and a dot for each of the group, in its class's colour, where they are. It's
--- told the floor's map and who to draw, never where (nothing tells addons that inside); it lies over the
--- floor's picture corner to corner, the picture being that map's own art
----------------------------------------------------------------------------------------------------
-local You = {}
-D.You = You
-local ARROW, BLIP = "UI-WorldMapArrow", "WhiteCircle-RaidBlips"   -- (the game's own, as on its map)
-local PINGS = { { "Center", "Interface\\minimap\\UI-Minimap-Ping-Center", 32 },
-  { "Expand", "Interface\\minimap\\UI-Minimap-Ping-Expand", 32 },
-  { "Rotation", "Interface\\minimap\\UI-Minimap-Ping-Rotate", 70 } }
-
-local function classColor(unit)
-  local _, class = call(UnitClass, unit)
-  class = plain(class)
-  local c = type(class) == "string" and ((C_ClassColor and call(C_ClassColor.GetClassColor, class))
-    or (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]))
-  if type(c) == "table" and type(c.r) == "number" then return c.r, c.g, c.b end
-  return 0.7, 0.7, 0.7
-end
-
--- (false where the game has no such frame)
-function You.build()
-  if You.frame ~= nil then return You.frame end
-  You.frame = false
-  local ok, f = pcall(CreateFrame, "UnitPositionFrame", nil, D.art)
-  if not (ok and f and type(f.AddUnit) == "function" and type(f.SetUiMapID) == "function") then return false end
-  f:SetAllPoints(D.art)
-  f:SetFrameLevel(D.art:GetFrameLevel() + 20)   -- (over the bosses and the journal's marks)
-  call(f.EnableMouse, f, false)                 -- (the clicks are theirs)
-  -- (each time it shows, as the game's map has it: its map, who's on it)
-  f:SetScript("OnShow", function(self)
-    if You.map then call(self.SetUiMapID, self, You.map) end
-    You.units()
-  end)
-  local kinds = Enum and Enum.PingTextureType
-  if type(kinds) == "table" and type(f.SetPlayerPingTexture) == "function" then
-    for _, p in ipairs(PINGS) do
-      if kinds[p[1]] then call(f.SetPlayerPingTexture, f, kinds[p[1]], p[2], p[3], p[3]) end
-    end
-    call(f.SetPlayerPingScale, f, 0.65)
-  end
-  You.frame, You.dirty, You.map = f, true, nil
-  return f
-end
-
--- who it draws: you, and the group
-function You.units()
-  local f = You.frame
-  if not f then return end
-  You.dirty = false
-  call(f.ClearUnits, f)
-  call(f.AddUnit, f, "player", ARROW, 27, 27, 1, 1, 1, 1, 7, true)
-  local n, base = 0, "party"
-  if plain(call(IsInRaid)) then n, base = 40, "raid" elseif plain(call(IsInGroup)) then n = 4 end
-  local size = base == "raid" and 8 or 11
-  for i = 1, n do
-    local u = base .. i
-    if plain(call(UnitExists, u)) and not plain(call(UnitIsUnit, u, "player")) then
-      local r, g, b = classColor(u)
-      call(f.AddUnit, f, u, BLIP, size, size, r, g, b, 1, 6, false)
-    end
-  end
-  call(f.FinalizeUnits, f)
-end
-
--- over the floor shown: its map, where it's one of the game's in the dungeon you're in (else none)
-function You.update()
-  local id = D.inside and D.maps and D.maps[D.floorIdx]
-  if id and C_Map.GetMapDisplayInfo and plain(call(C_Map.GetMapDisplayInfo, id)) == true then id = nil end  -- (it shows no one there)
-  local f = You.frame
-  if not id then
-    if f then f:Hide() end
-    return
-  end
-  f = f or You.build()
-  if not f then return end
-  if You.map ~= id then
-    call(f.SetUiMapID, f, id)
-    You.map = id
-  end
-  if You.dirty then You.units() end
-  f:Show()
-end
-
--- a ping on you, as the game's map has as it opens
-function You.ping()
-  local f = You.frame
-  if f and f:IsVisible() then call(f.StartPlayerPing, f, 2, 0.25) end
-end
-
--- the floor's picture, fitted to the area; its bosses on it; you on it
+-- the floor's picture, fitted to the area; its bosses on it
 function D.layout()
   local floors = D.floors
   local fl = floors and floors[D.floorIdx]
   local aw, ah = D.area:GetWidth() or 0, D.area:GetHeight() or 0
   D.credit:SetShown(fl ~= nil and fl.pic ~= nil)
   if not fl or aw < 50 or ah < 50 then
-    if You.frame then You.frame:Hide() end
     D.art:Hide()
     D.none:SetText("The game has no map of this dungeon" .. (DJ.get() and ""
       or "\n\n|cff999999Maps of the new dungeons come with DungeonJournal (/dj)|r"))
@@ -905,7 +771,6 @@ function D.layout()
     end
   end
   for i = k + 1, #D.spots do D.spots[i]:Hide() end
-  You.update()
 end
 
 function D.turn(step)
@@ -1248,8 +1113,6 @@ function D.open(inst, opts)
   D.spotList = D.mapDJ and DJ.spots(D.mapDJ, D.floors) or nil
   local asked = opts.floor and D.floors and D.floors[opts.floor] and opts.floor or nil
   D.inside = D.instanceID() == inst[1] and inst[1] or nil
-  D.maps = D.inside and D.floorMaps(D.floors) or {}
-  D.best = D.inside and plain(call(C_Map.GetBestMapForUnit, "player")) or nil
   D.hereIdx = D.inside and (asked or D.hereFloor(D.floors)) or nil
   D.bosses = D.collect(inst)
   D.expanded = {}
@@ -1273,25 +1136,9 @@ function D.open(inst, opts)
   D.frame:Show()
   UI.title:SetText(inst[2])
   D.show(first or 1)
-  if D.inside and D.floorIdx == D.hereIdx then You.ping() end
   D.scroll:SetVerticalScroll(0)
   D.card_()
   sound("IG_QUEST_LOG_OPEN")
-end
-
--- in the dungeon, its map open: the floor you've come to (and the game's maps of its floors, once it
--- says which you're on)
-function D.follow()
-  if not (D.frame and D.frame:IsShown() and D.inside and D.inside == D.instanceID()) then return end
-  if not next(D.maps or {}) then D.maps = D.floorMaps(D.floors) end
-  local idx = D.hereFloor(D.floors)
-  if idx and idx ~= D.hereIdx then
-    D.hereIdx = idx
-    D.show(idx)
-    You.ping()
-  else
-    You.update()
-  end
 end
 
 local function lowerQuest()
@@ -1331,8 +1178,7 @@ table.insert(ns.hooks.hide, function()
 end)
 
 local ev = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_END", "BOSS_KILL",
-  "GROUP_ROSTER_UPDATE" }) do
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_END", "BOSS_KILL" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, a1, a2, _, _, a5)
@@ -1340,23 +1186,15 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, _, _, a5)
     if a5 == 1 then D.kill(plain(a2), plain(a1)) end
   elseif event == "BOSS_KILL" then
     D.kill(plain(a2), plain(a1))
-  elseif event == "GROUP_ROSTER_UPDATE" then
-    You.dirty = true
-    if You.frame and You.frame:IsVisible() then You.units() end
   else
-    if event == "PLAYER_ENTERING_WORLD" then You.dirty = true end
     D.track()
-    D.follow()
-  end
-end)
-
--- (and as you go between floors with no word from the game: the map you're on, twice a second)
-table.insert(ns.hooks.tick, function(now)
-  if not (D.frame and D.frame:IsShown() and D.inside) or now < (D.nextLook or 0) then return end
-  D.nextLook = now + 0.5
-  local best = plain(call(C_Map.GetBestMapForUnit, "player"))
-  if best ~= D.best then
-    D.best = best
-    D.follow()
+    -- (in the dungeon, its map open: the floor you've come to)
+    if D.frame and D.frame:IsShown() and D.inside and D.inside == D.instanceID() then
+      local idx = D.hereFloor(D.floors)
+      if idx and idx ~= D.hereIdx then
+        D.hereIdx = idx
+        D.show(idx)
+      end
+    end
   end
 end)
