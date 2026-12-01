@@ -355,7 +355,7 @@ for line in io.lines(DIR .. "/GussoMap.toc") do
   line = line:gsub("\r", "")
   if line ~= "" and not line:match("^##") then files[#files + 1] = DIR .. "/" .. line:gsub("\\", "/") end
 end
-check(#files == 20, "the toc lists 20 files (" .. #files .. ")")
+check(#files == 21, "the toc lists 21 files (" .. #files .. ")")
 local ns = M.load(files, "GussoMap")
 check(ns.MapPlaces and ns.MapFlights and ns.MapDungeonMaps and ns.MapMinimap and ns.SEED, "OpenMap's data and the seed load")
 -- (someone who has played with it: the flight masters this character learned)
@@ -1609,7 +1609,10 @@ M.instance, M.instanceKind, M.instanceID = false, nil, nil
 M.fire("PLAYER_ENTERING_WORLD")
 
 -- a dungeon the game has no map of (Forever's own): the journal's pictures of its floors, its bosses
--- where it has them, the way in, the ways between the floors; ours where the game has one
+-- where it has them, the way in, the ways between the floors; ours where the game has one. (Its map of
+-- the game's minimap tiles left out here: below)
+local bmTiles = ns.DungeonTiles[2974]
+ns.DungeonTiles[2974] = nil
 local DJNS = ForeverDungeonJournal_NS
 DJNS.DB["Blackmaw Hold"] = { bosses = { { name = "Grove Warden", loot = {} }, { name = "Grotto Horror" } }, quests = {} }
 DJNS.L = function(key, ...)
@@ -1701,6 +1704,7 @@ check(D.frame:IsShown() and D.floors == nil and D.none.shown and D.none.text:fin
   "without the journal: no map, and where to get one")
 check(#spotsOn() == 0 and #M.errors == 0, "no marks left over, no errors")
 D.close()
+ns.DungeonTiles[2974] = bmTiles
 M.subzone = nil
 f:Hide()
 M.best, M.pos = 1411, { 0.5, 0.4 }
@@ -1899,10 +1903,13 @@ do
   check(#M.errors == 0, "no errors")
 end
 
--- a dungeon the game has no map of (Forever's own): the journal's map, zoomed and dragged as any, but
--- where you are isn't looked for (nothing places its map in the dungeon): the game's navigation untouched
+-- a dungeon of Forever's own: a map of the game's minimap tiles where they lie in it (DungeonTiles.lua),
+-- after the journal's pictures; inside: on it, you found on it, the map zoomed in round you, the rooms
+-- over your head left out; the journal's picture a turn away
 do
   local Loc = ns.Locate
+  local TM = ns.DungeonTiles[2999]
+  check(TM and TM.a and #TM.a >= 1 and #TM.w > 8 * 50 and #TM.t >= 3, "Ruins of Lordaeron's map: its tiles")
   ForeverDungeonJournal_NS = { DB = { ["Ruins of Lordaeron"] = { bosses = { { name = "Witherfang" }, { name = "The Baron" } }, quests = {} } },
     DUNGEON_MAPS = { ["Ruins of Lordaeron"] = {
       floors = { { texture = "Interface\\AddOns\\ForeverDungeonJournal\\Media\\RuinsOfLordaeronMap", texBottom = 683 / 1024 } },
@@ -1912,45 +1919,80 @@ do
   M.taxi, M.facing, M.speed = ns.TaxiSpots, nil, 0
   M.instance, M.instanceKind, M.instanceID = true, "party", 2999
   M.best, M.pos = nil, nil
-  M.inside = { 1500, 300, 60 }
+  -- (you: in the lowest room near the map's middle, on its floor)
+  local a = TM.a[1]
+  local cx, cy = (a[1] + a[3]) / 2, (a[2] + a[4]) / 2
+  local low
+  for i = 1, #TM.w, 8 do
+    if math.abs(TM.w[i + 1] - cx) < 250 and math.abs(TM.w[i + 2] - cy) < 250 and (not low or TM.w[i + 6] < low[7]) then
+      low = { unpack(TM.w, i, i + 7) }
+    end
+  end
+  M.inside = { low[2], low[3], low[7] + 2 }
   M.stQuest, M.nav = 10, {}
   f:Hide()
   M.fire("PLAYER_ENTERING_WORLD")
-  M.tick(0.02, 150)
-  local turns = M.navSwitches
   M.now = M.now + 61
   GussoMap_Toggle()
-  M.tick(0.02, 150)
-  check(D.frame:IsShown() and D.inst[1] == 2999 and D.mapDJ and not D.frames, "Ruins of Lordaeron: the journal's map of it")
-  check(not Loc.running and Loc.state ~= "found" and not D.you.shown and not D.where.shown,
-    "where you are: not looked for, nothing said of it")
-  check(M.navSwitches == turns and M.nav.kind == nil and M.stQuest == 10 and M.navAlpha[2] ~= 0 and M.navAlpha[1] ~= 0,
-    "the game's navigation untouched (still the quest, its arrow shown)")
-  -- Shift+click on it: nothing (no place learnt any more)
-  local es = D.art:GetEffectiveScale()
-  M.cursor = { (D.art:GetLeft() + 0.45 * D.art:GetWidth()) * es, (D.art:GetTop() - 0.55 * D.art:GetHeight()) * es }
-  M.shift = true
-  D.area.scripts.OnMouseDown(D.area, "LeftButton")
-  D.area.scripts.OnMouseUp(D.area, "LeftButton")
-  M.shift = false
-  M.tick(0.02, 30)
-  check(GussoMapDB.dungeonPoints == nil and not Loc.running and not D.you.shown and D.frame:IsShown(), "Shift+click: nothing learnt, nothing looked for")
-  -- the wheel still zooms it
-  local w0 = D.art:GetWidth()
-  D.area.scripts.OnMouseWheel(D.area, 1)
-  check(D.zoom > 1 and D.art:GetWidth() > w0, "the wheel zooms it")
+  local fl = D.floors and D.floors[D.floorIdx]
+  check(D.frame:IsShown() and D.inst[1] == 2999 and D.mapDJ and D.floors.tiled == 2 and D.floorIdx == 2 and fl.part == a
+    and D.floorText.text:find("Map", 1, true), "Ruins of Lordaeron: inside, its map of tiles (after the journal's picture)")
+  local shown, turned, terrain = 0, 0, 0
+  for i = 1, D.tiledN do
+    local t = D.tt[i]
+    if t.shown then shown = shown + 1 end
+    if t.z0 and t.rotation ~= 0 then turned = turned + 1 end
+    if not t.z0 then terrain = terrain + 1 end
+  end
+  check(shown > 50 and terrain >= 1 and turned >= 1 and not D.pic.shown and not D.none.shown,
+    ("its tiles drawn: the terrain's and the rooms', some turned (%d, %d, %d)"):format(shown, terrain, turned))
+  local t0 = M.now
+  for _ = 1, 200 do
+    M.tick(0.02)
+    if Loc.state == "found" and D.you.shown then break end
+  end
+  check(Loc.running and Loc.state == "found" and D.you.shown and M.now - t0 < 1.5, ("found on it, in %.2f s"):format(M.now - t0))
+  M.tick(0.02, 60)
+  local u, v = D.toPicture(D.frames[2], M.inside[1], M.inside[2])
+  local pt = D.you.points[1]
+  local yd = D.art.w / (a[4] - a[2])
+  check(D.zoom > 2 and pt and near(pt[4], u * D.art.w, 3 * yd) and near(pt[5], -v * D.art.h, 3 * yd),
+    ("you where you are (%.0f, %.0f for %.0f, %.0f), the map zoomed in round you (%.1f)"):format(pt and pt[4] or -1, pt and pt[5] or -1,
+      u * D.art.w, -v * D.art.h, D.zoom))
+  local over, ok = 0, true
+  for i = 1, D.tiledN do
+    local t = D.tt[i]
+    if t.z0 then
+      local want = t.z0 <= D.levelZ + 6
+      if want ~= (t.shown == true) then ok = false end
+      if not want then over = over + 1 end
+    end
+  end
+  check(D.levelZ and ok and over > 0, ("the rooms over your head left out (%d, by the height %s)"):format(over, tostring(D.levelZ)))
+  -- the journal's picture a turn away: you're not on it, it says where you are; a click: back
+  D.turn(-1)
+  M.tick(0.02, 3)
+  check(D.floorIdx == 1 and D.pic.shown and not D.you.shown and D.where.shown and D.where.text.text:find("You: Map", 1, true),
+    "the journal's picture: you're not on it, it says where you are")
+  D.where.scripts.OnClick(D.where)
+  M.tick(0.02, 3)
+  check(D.floorIdx == 2 and D.you.shown, "a click: back on the map, you on it")
   local said = #M.chat
   SlashCmdList.GUSSOMAP("where")
   local told = table.concat({ select(said + 1, unpack(M.chat)) }, "\n")
-  check(told:find("Ruins of Lordaeron (2999): the journal's map", 1, true) and told:find("not in Forever's own dungeons", 1, true),
-    "/gmap where: not in Forever's own dungeons")
-  -- a boss falls: killed this run, nothing else
+  check(told:find("Ruins of Lordaeron (2999): the game's minimap tiles", 1, true) and told:find("finding you: found", 1, true)
+    and told:find("rooms by the height", 1, true), "/gmap where: how it goes")
   f:Hide()
-  M.fire("ENCOUNTER_END", 9001, "Witherfang", 1, 5, 1)
-  M.tick(0.02, 150)
-  check(GussoMapDB.dungeonPoints == nil and not Loc.running and M.navSwitches == turns, "a boss fallen: nothing looked for")
+  check(not Loc.running and M.stQuest == 10 and M.nav.kind == nil, "closed: the quest guided to again")
+  -- without the journal: the map of tiles alone
+  ForeverDungeonJournal_NS = nil
+  M.now = M.now + 200
+  GussoMap_Toggle()
+  check(D.frame:IsShown() and D.floors and not D.floors.dj and D.floors.tiled == 1 and D.floorIdx == 1 and not D.none.shown,
+    "without the journal: the map of tiles alone")
+  f:Hide()
   check(#M.errors == 0, "no errors")
-  ForeverDungeonJournal_NS, ForeverDungeonJournal_Toggle = nil, nil
+  ForeverDungeonJournal_Toggle = nil
   M.inside, M.stQuest = nil, nil
   M.instance, M.instanceKind, M.instanceID = false, nil, nil
   M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5

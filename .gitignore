@@ -1,2 +1,3 @@
 *.zip
 /changelog.md
+__pycache__/

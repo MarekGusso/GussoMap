@@ -5,7 +5,7 @@ Each version's section is the changelog of its file on CurseForge.
 ## 2.14.0
 
 - Where you are inside a dungeon or raid: your arrow on its map, on the floor you're on, found in under a second as the map opens and followed as you go – the map turns to the floor you're on (one you turn to by hand stays a while; a click on "You: …" brings you back). WoW Forever tells addons nothing of where you are inside, so while the map is open the game's navigation is turned to flight masters in turn and you're found from how far they are; what the game guided you to is put aside meanwhile and its arrow on the screen hidden, both back as the map closes. A setting.
-- Only in the dungeons with the game's own maps: in Forever's own (their maps drawn by DungeonJournal) nothing says where on the map a place of the dungeon is, so you're not shown there.
+- Forever's own dungeons (Ruins of Lordaeron, Blackmaw Hold, The Shaper's Terrace and the rest, 23 of them): a map made of the game's own minimap tiles, each where it lies in the dungeon – you on it as in the old ones, the map zoomed in round you as you're found, the rooms over your head left out and the ones below you dimmed. DungeonJournal's pictures of the floors, with the bosses, are a turn away (the arrows).
 - The dungeon's map zooms with the wheel (round the cursor) and moves by dragging; zoomed in, it follows you. Shift+wheel or the arrows turn the floors.
 - The floor you're on, in a dungeon, also by the game's names for the places on each floor. /gmap where says how finding you goes.
 

@@ -17,6 +17,7 @@ OpenMapData\DungeonBosses.lua
 OpenMapData\Minimap.lua
 OpenMapData\Caves.lua
 DungeonFrames.lua
+DungeonTiles.lua
 Seed.lua
 GussoMap.lua
 Detail.lua

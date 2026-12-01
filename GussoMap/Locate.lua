@@ -8,7 +8,8 @@
 -- screen hidden, both back as the map closes. Guided to something else meanwhile (by you, or another
 -- addon), it stops measuring and leaves that be. The place found is kept a while, for the next opening.
 -- Flight masters the game won't guide to from there are dropped, and remembered.
---   Locate.start(key, frames, continent) -> started;  Locate.stop();  Locate.get(now) -> x, y, z, facing
+--   Locate.start(key, frames, continent, zmid, zspan) -> started (zmid, zspan: the dungeon's height, when
+--   it's known, and how far from it you may be);  Locate.stop();  Locate.get(now) -> x, y, z, facing
 --   (yards: x north, y west; facing as GetPlayerFacing's, nil while it isn't known) | nil (not found);
 --   Locate.state: "off", "finding", "found", "paused" (the game guides you elsewhere), "none" (no flight
 --   master answers)
@@ -47,8 +48,9 @@ local X, P = { 0, 0, 0, 0, 0 }, {}
 local at = 0
 local found, doubts = false, 0
 local good = 0               -- distances believed since the filter was set going
-local mid = { 0, 0, 0 }      -- the dungeon's middle, the flight masters' height
+local mid = { 0, 0, 0 }      -- the dungeon's middle, the flight masters' height (or the dungeon's own)
 local box = { 0, 0, 0, 0 }   -- the dungeon's floors, all of them: x0, y0, x1, y1
+local zKnown, height = false, HEIGHT   -- (the dungeon's height known, and how far from it you may be)
 local flights, spare, mine = {}, {}, {}
 local turn, turnedAt, before, last = 0, 0, nil, nil
 local holdUntil, lastHeard, nextSpeed = 0, 0, 0
@@ -164,7 +166,7 @@ local function fix(now)
   end
   if #list < 4 then return end
   local px, py, pz = mid[1], mid[2], mid[3]
-  local w = NOISE / (HEIGHT * HEIGHT)
+  local w = NOISE / (height * height)
   for _ = 1, 12 do
     local a11, a12, a13, a22, a23, a33, b1, b2, b3 = 0, 0, 0, 0, 0, 0, 0, 0, 0
     for _, f in ipairs(list) do
@@ -261,7 +263,8 @@ local function spread(f)
   local nx = math.min(math.max(f.x, box[1]), box[3])
   local ny = math.min(math.max(f.y, box[2]), box[4])
   lo = sqrt((nx - f.x) ^ 2 + (ny - f.y) ^ 2)
-  f.lo, f.hi = lo - 10, sqrt(hi * hi + HEIGHT * HEIGHT) + 10
+  local dz = zKnown and abs(f.z - mid[3]) + height or HEIGHT
+  f.lo, f.hi = lo - 10, sqrt(hi * hi + dz * dz) + 10
 end
 
 local function nextFlight(now)
@@ -468,9 +471,9 @@ function L.available()
     and C_Navigation.GetDistance ~= nil and ns.TaxiSpots ~= nil
 end
 
--- key: the dungeon (its mapID); frames: its floors' boxes (DungeonFrames.lua), for its middle; continent
--- of its entrance (0, 1)
-function L.start(key, frames, continent)
+-- key: the dungeon (its mapID); frames: its floors' boxes (DungeonFrames.lua, DungeonTiles.lua), for its
+-- middle; continent of its entrance (0, 1); zmid, zspan: its height, when that's known
+function L.start(key, frames, continent, zmid, zspan)
   if L.running and L.key == key then return true end
   if L.running then L.stop() end
   if not L.available() or type(frames) ~= "table" then return false end
@@ -486,7 +489,8 @@ function L.start(key, frames, continent)
   local hz = 0
   for _, f in ipairs(flights) do mine[f.id], hz = true, hz + f.z end
   for _, f in ipairs(spare) do mine[f.id] = true end
-  mid[1], mid[2], mid[3] = cx, cy, hz / #flights
+  mid[1], mid[2], mid[3] = cx, cy, zmid or hz / #flights
+  zKnown, height = zmid ~= nil, zmid and zspan or HEIGHT
   box[1], box[2], box[3], box[4] = math.huge, math.huge, -math.huge, -math.huge
   for _, f in ipairs(frames) do
     if f then

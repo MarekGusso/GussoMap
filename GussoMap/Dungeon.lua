@@ -15,9 +15,10 @@
 -- Inside, where you are on it (Locate.lua: the game tells addons nothing of it there, so it's measured
 -- by the game's navigation to flight masters while the map is open): your arrow on the floor you're on,
 -- the map following you from floor to floor (turned by hand, it stays a while). The floor you're on is
--- marked also by the game's names for the place you're in (DungeonFrames.lua). Not in Forever's own
--- dungeons: where the journal's maps of them lie in the dungeon nothing says. The wheel zooms
--- (Shift+wheel or the arrows: the floors), a drag moves it; right-click or "< Back" goes back to the world.
+-- marked also by the game's names for the place you're in (DungeonFrames.lua). Forever's own dungeons:
+-- a map of the game's own minimap tiles where they lie in the dungeon (DungeonTiles.lua), you on it, the
+-- rooms above you left out; the journal's pictures of the floors beside it. The wheel zooms (Shift+wheel
+-- or the arrows: the floors), a drag moves it; right-click or "< Back" goes back to the world.
 
 local _, ns = ...
 local Geo, UI, Map, Marks, Hover = ns.Geo, ns.UI, ns.Map, ns.Marks, ns.Hover
@@ -190,21 +191,39 @@ function DJ.spots(m, floors)
 end
 
 -- a dungeon's floors: the game's map of it (OpenMapData\DungeonMaps.lua: 12 tiles each); else the
--- journal's, a picture each, { name, pic, r, b } (the list's .dj: the journal's map). (nil: none)
-local djFloors = {}
+-- journal's, a picture each, { name, pic, r, b } (the list's .dj: the journal's map), and after them a
+-- map of the game's minimap tiles for each part of the dungeon, { name, part, tm } (DungeonTiles.lua;
+-- the list's .tiled: the first of them, .frames: where each floor lies). (nil: none)
+local djFloors, tiledOnly = {}, {}
 function D.floorsFor(inst)
   local own = ns.MapDungeonMaps and ns.MapDungeonMaps[inst[1]]
   if own and #own > 0 then return own end
   local m = DJ.map(inst)
-  if not (m and type(m.floors) == "table" and #m.floors > 0) then return end
-  if djFloors[m] then return djFloors[m] end
-  local floors = { dj = m }
-  for i, fl in ipairs(m.floors) do
-    if type(fl) ~= "table" or type(fl.texture) ~= "string" then return end   -- (its pictures only)
-    floors[i] = { name = type(fl.label) == "string" and fl.label or nil, pic = fl.texture,
-      r = tonumber(fl.texRight) or 1, b = tonumber(fl.texBottom) or 1 }
+  local ok = m and type(m.floors) == "table" and #m.floors > 0
+  for _, fl in ipairs(ok and m.floors or {}) do
+    if type(fl) ~= "table" or type(fl.texture) ~= "string" then ok = false end   -- (its pictures only)
   end
-  djFloors[m] = floors
+  local tm = ns.DungeonTiles and ns.DungeonTiles[inst[1]]
+  if not (ok or tm) then return end
+  local cache, key = ok and djFloors or tiledOnly, ok and m or inst[1]
+  if cache[key] then return cache[key] end
+  local floors = {}
+  if ok then
+    floors.dj = m
+    for i, fl in ipairs(m.floors) do
+      floors[i] = { name = type(fl.label) == "string" and fl.label or nil, pic = fl.texture,
+        r = tonumber(fl.texRight) or 1, b = tonumber(fl.texBottom) or 1 }
+    end
+  end
+  if tm then
+    floors.tiled, floors.frames = #floors + 1, {}
+    for i = 1, #floors do floors.frames[i] = false end
+    for _, a in ipairs(tm.a) do
+      floors[#floors + 1] = { name = a[7] and ("Map, " .. a[7]) or "Map", part = a, tm = tm }
+      floors.frames[#floors] = { a[1], a[2], a[3], a[4] }
+    end
+  end
+  cache[key] = floors
   return floors
 end
 
@@ -383,6 +402,7 @@ end
 -- DungeonFrames.lua), or its place among the game's floors
 function D.hereFloor(floors, key)
   if not floors then return end
+  if floors.tiled then return floors.tiled end
   local best = plain(call(C_Map.GetBestMapForUnit, "player"))
   local names, members, order = {}, nil, nil
   if best then
@@ -544,6 +564,7 @@ function D.build()
   D.pic = art:CreateTexture(nil, "ARTWORK")   -- (the journal's picture of a floor)
   D.pic:SetAllPoints(art)
   D.pic:Hide()
+  D.tt = {}   -- (a map of the game's minimap tiles: its tiles)
   D.none = area:CreateFontString(nil, "OVERLAY", "GameFontDisable")
   D.none:SetPoint("CENTER", area, "CENTER", 0, 0)
   D.none:SetWidth(360)
@@ -822,6 +843,7 @@ function D.layout()
   local art = D.art
   art:SetSize(w, h)
   D.place()
+  D.drawTiled(fl.part and fl, w, h)
   -- the journal's picture of it (the top left of its texture: r across, b down), else the game's tiles
   if fl.pic then
     D.pic:SetTexture(fl.pic, nil, nil, "TRILINEAR")
@@ -831,7 +853,7 @@ function D.layout()
     D.pic:Hide()
   end
   for i, t in ipairs(D.tiles) do
-    local fid = not fl.pic and fl.tiles and fl.tiles[i]
+    local fid = not fl.pic and not fl.part and fl.tiles and fl.tiles[i]
     if fid then
       local col, row = (i - 1) % 4, math.floor((i - 1) / 4)
       local pw = col < 3 and 256 or PIC_W - 768
@@ -882,9 +904,115 @@ function D.layout()
 end
 
 ---------------------------------------------------------------------------------------------------
+-- a map of the game's minimap tiles (Forever's own dungeons, DungeonTiles.lua): the terrain's, then the
+-- rooms' (the lowest first, the higher over them), each where it lies in the part shown (fl.part: x0,
+-- y0, x1, y1 of the world); off it, not drawn. nil: none (another floor)
+---------------------------------------------------------------------------------------------------
+local ADT = 1600 / 3   -- (a terrain tile's side, yards)
+
+function D.drawTiled(fl, w, h)
+  local n, pool = 0, D.tt
+  if fl then
+    local a, tm = fl.part, fl.tm
+    local sx, sy = w / (a[4] - a[2]), h / (a[3] - a[1])
+    local function tex()
+      n = n + 1
+      local t = pool[n]
+      if not t then
+        t = D.art:CreateTexture(nil, "BORDER")
+        pool[n] = t
+      end
+      t:ClearAllPoints()
+      return t
+    end
+    local t = tm.t
+    for i = 1, #t, 3 do
+      local x, y = t[i + 1], t[i + 2]
+      if x > a[1] and x - ADT < a[3] and y > a[2] and y - ADT < a[4] then
+        local tx = tex()
+        tx:SetDrawLayer("BORDER", 0)
+        tx:SetTexture(t[i], nil, nil, "TRILINEAR")
+        tx:SetRotation(0)
+        tx:SetPoint("TOPLEFT", D.art, "TOPLEFT", (a[4] - y) * sx, -(a[3] - x) * sy)
+        tx:SetSize(ADT * sx, ADT * sy)
+        tx:SetVertexColor(0.8, 0.8, 0.8)
+        tx:SetAlpha(1)
+        tx.z0, tx.z1 = nil, nil
+        tx:Show()
+      end
+    end
+    local r = tm.w
+    local count = #r / 8
+    for i = 1, #r, 8 do
+      local x, y, rw, rh = r[i + 1], r[i + 2], r[i + 3], r[i + 4]
+      local half = (rw + rh) / 2
+      if x + half > a[1] and x - half < a[3] and y + half > a[2] and y - half < a[4] then
+        local tx = tex()
+        tx:SetDrawLayer("ARTWORK", math.min(7, -8 + math.floor(16 * (i - 1) / 8 / count)))
+        tx:SetTexture(r[i], nil, nil, "TRILINEAR")
+        tx:SetPoint("CENTER", D.art, "TOPLEFT", (a[4] - y) * sx, -(a[3] - x) * sy)
+        tx:SetSize(rw * sx, rh * sy)
+        local turn = math.rad(r[i + 5])
+        tx:SetRotation(turn)
+        tx:SetVertexColor(1, 1, 1)
+        tx.x, tx.y, tx.w, tx.h, tx.c, tx.s, tx.z0, tx.z1 = x, y, rw, rh, math.cos(turn), math.sin(turn), r[i + 6], r[i + 7]
+        tx:Show()
+      end
+    end
+  end
+  for i = n + 1, #pool do pool[i]:Hide() end
+  D.tiledN = n
+  D.level(D.levelZ, true)
+end
+
+-- the rooms by your height (z: yours; nil: not known, all shown): those over your head left out, those
+-- below you dim
+function D.level(z, force)
+  if not force and (z == D.levelZ or (z and D.levelZ and math.abs(z - D.levelZ) < 3)) then return end
+  D.levelZ = z
+  for i = 1, D.tiledN or 0 do
+    local t = D.tt[i]
+    if t.z0 then
+      if z and t.z0 > z + 6 then
+        t:Hide()
+      else
+        t:SetAlpha(z and t.z1 < z - 8 and 0.4 or 1)
+        t:Show()
+      end
+    end
+  end
+end
+
+-- your height, as the room round you has it: the nearest it can be in the rooms whose tiles you're on
+-- (the height found is the least sure)
+local function roomHeight(x, y, z)
+  local best, bd
+  for i = 1, D.tiledN or 0 do
+    local t = D.tt[i]
+    if t.z0 then
+      local dx, dy = x - t.x, y - t.y
+      local across, up = dx * t.s - dy * t.c, dx * t.c + dy * t.s
+      if math.abs(across) <= t.w / 2 and math.abs(up) <= t.h / 2 then
+        local zz = clamp(z, t.z0, t.z1)
+        local d = math.abs(zz - z)
+        if not bd or d < bd then best, bd = zz, d end
+      end
+    end
+  end
+  return best or z
+end
+
+---------------------------------------------------------------------------------------------------
 -- zoomed and moved: the picture bigger than the area, moved by a drag (never off it), round the cursor
 -- as the wheel turns
 ---------------------------------------------------------------------------------------------------
+-- (a map of tiles further, to some 150 yards across)
+local function zoomMax()
+  local fl = D.floors and D.floors[D.floorIdx]
+  local a = fl and fl.part
+  return a and math.max(ZOOM_MAX, (a[4] - a[2]) / 150) or ZOOM_MAX
+end
+
 function D.place()
   local art, area = D.art, D.area
   local aw, ah = area:GetWidth() or 0, area:GetHeight() or 0
@@ -897,7 +1025,7 @@ end
 
 function D.zoomAt(delta)
   local z0 = D.zoom or 1
-  local z = clamp(z0 * ZOOM_STEP ^ delta, 1, ZOOM_MAX)
+  local z = clamp(z0 * ZOOM_STEP ^ delta, 1, zoomMax())
   if z == z0 then return end
   -- (the point under the cursor stays under it)
   local cx, cy = GetCursorPosition()
@@ -944,7 +1072,18 @@ end
 -- the floor you're on: of the floors whose picture has you, the one the game's name for the place says,
 -- else the one shown, else the smallest
 function D.floorAt(x, y)
-  local frames, here = D.frames, {}
+  local floors, frames, here = D.floors, D.frames, {}
+  if floors and floors.tiled and frames then
+    -- (a map of tiles: the part round you, else the nearest one)
+    local best, bd
+    for i = floors.tiled, #floors do
+      local b = frames[i]
+      local dx = math.max(b[1] - x, 0, x - b[3])
+      local dy = math.max(b[2] - y, 0, y - b[4])
+      if not bd or dx * dx + dy * dy < bd then best, bd = i, dx * dx + dy * dy end
+    end
+    return best
+  end
   for i, fr in ipairs(frames or {}) do
     if fr and x >= fr[1] - 5 and x <= fr[3] + 5 and y >= fr[2] - 5 and y <= fr[4] + 5 then here[#here + 1] = i end
   end
@@ -981,7 +1120,15 @@ function D.startLocate()
   if not ns.Locate then return end
   local db = ns.db()
   if not (D.inside and D.frames and db and db.dungeonLocate ~= false) then return ns.Locate.stop() end
-  ns.Locate.start(D.inst[1], D.frames, continentOf(D.inst))
+  -- (a map of tiles: its rooms' heights)
+  local floors, z0, z1 = D.floors or {}, nil, nil
+  if floors.tiled then
+    for i = floors.tiled, #floors do
+      local a = floors[i].part
+      if a[5] then z0, z1 = math.min(z0 or a[5], a[5]), math.max(z1 or a[6], a[6]) end
+    end
+  end
+  ns.Locate.start(D.inst[1], D.frames, continentOf(D.inst), z0 and (z0 + z1) / 2, z0 and (z1 - z0) / 2 + 40)
 end
 
 local WHERE = {
@@ -1007,10 +1154,11 @@ function D.locate(now)
     if D.where then sayWhere(nil) end
     return
   end
-  local x, y, _, face = L.get(now)
+  local x, y, z, face = L.get(now)
   if not x then
     you:Hide()
     sayWhere(WHERE[L.state])
+    if D.levelZ then D.level(nil) end
     return
   end
   local idx = D.floorAt(x, y)
@@ -1031,8 +1179,22 @@ function D.locate(now)
     return
   end
   sayWhere(nil)
+  local tiled = D.floors and D.floors[idx] and D.floors[idx].part
+  if tiled and z then D.level(roomHeight(x, y, z)) end
   local u, v = D.toPicture(fr, x, y)
   local w, h = D.art:GetWidth() or 0, D.art:GetHeight() or 0
+  -- (found on a map of tiles not zoomed yet: in to some 700 yards across, round you)
+  if tiled and not D.zoomedTo and (D.zoom or 1) == 1 and not D.panAt then
+    D.zoomedTo = true
+    local zz = clamp((tiled[4] - tiled[2]) / 700, 1, zoomMax())
+    if zz > 1.1 then
+      D.zoom = zz
+      D.layout()
+      w, h = D.art:GetWidth() or 0, D.art:GetHeight() or 0
+      D.panX, D.panY = w / 2 - clamp(u, 0, 1) * w, clamp(v, 0, 1) * h - h / 2
+      D.place()
+    end
+  end
   local px, py = clamp(u, 0, 1) * w, clamp(v, 0, 1) * h
   you:ClearAllPoints()
   you:SetPoint("CENTER", D.art, "TOPLEFT", px, -py)
@@ -1072,15 +1234,19 @@ function D.report()
   local inst, idx, id = D.here()
   if not id then return say("not in a dungeon or raid") end
   local floors = inst and D.floorsFor(inst)
-  local kind = not floors and "no map" or floors.dj and "the journal's map" or "the game's map"
+  local kind = not floors and "no map" or floors.tiled and ("the game's minimap tiles, " .. (#floors - floors.tiled + 1) .. " part(s)")
+    or floors.dj and "the journal's map" or "the game's map"
   say(("%s (%d): %s, %d floor(s); the floor by its names: %s"):format(inst and inst[2] or "?", id, kind, floors and #floors or 0,
     tostring(idx)))
-  if floors and floors.dj then return say("finding you: not in Forever's own dungeons (where their maps lie, nothing says)") end
+  if floors and floors.dj and not floors.tiled then return say("finding you: not on the journal's map (where it lies, nothing says)") end
   if not (L and L.running) then return say("finding you: off (it runs while the dungeon's map is open)") end
   local i = L.info()
   say(("finding you: %s, %d believed, %d doubted in a row, turn %.2f s; flight masters: %s"):format(L.state, i.good,
     i.doubts, i.lag, i.flights))
-  if i.x then say(("you: %.1f, %.1f, %.1f (to %.1f yards); on floor %s"):format(i.x, i.y, i.z, L.doubt() or -1, tostring(D.youIdx))) end
+  if i.x then
+    say(("you: %.1f, %.1f, %.1f (to %.1f yards); on floor %s%s"):format(i.x, i.y, i.z, L.doubt() or -1, tostring(D.youIdx),
+      D.levelZ and (", rooms by the height " .. math.floor(D.levelZ + 0.5)) or ""))
+  end
 end
 
 table.insert(ns.hooks.tick, function(now)
@@ -1450,8 +1616,9 @@ function D.open(inst, opts)
   D.spotList = D.mapDJ and DJ.spots(D.mapDJ, D.floors) or nil
   local asked = opts.floor and D.floors and D.floors[opts.floor] and opts.floor or nil
   D.inside = D.instanceID() == inst[1] and inst[1] or nil
-  D.frames = not D.mapDJ and ns.DungeonFrames and ns.DungeonFrames[inst[1]] or nil
+  D.frames = D.floors and D.floors.frames or not D.mapDJ and ns.DungeonFrames and ns.DungeonFrames[inst[1]] or nil
   D.youIdx, D.manualAt, D.zoom, D.panX, D.panY, D.panAt, D.drag = nil, nil, 1, 0, 0, nil, nil
+  D.levelZ, D.zoomedTo = nil, nil
   D.hereIdx = D.inside and (asked or D.hereFloor(D.floors, inst[1])) or nil
   D.bosses = D.collect(inst)
   D.expanded = {}
