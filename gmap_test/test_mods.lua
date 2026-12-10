@@ -2056,6 +2056,7 @@ do
       else
         ground = ground + 1
         if t.alpha and t.alpha < 0.5 then dim = dim + 1 end
+        if t.snap ~= false or t.snapBias ~= 0 then cutOk = false end   -- (pieces not snapped to whole pixels)
         local tc = t.tc
         if not (tc and #tc == 4 and tc[1] >= 0 and tc[2] <= 1 and tc[1] < tc[2] and tc[3] >= 0 and tc[4] <= 1 and tc[3] < tc[4]
           and near(t.w / (tc[2] - tc[1]), t.h / (tc[4] - tc[3]) * (D.art.w / D.art.h) * (a[3] - a[1]) / (a[4] - a[2]), 0.5)) then
@@ -2076,7 +2077,7 @@ do
   end
   local r0, _, g0, d0, cut0 = looks()
   check(r0 > 0 and g0 == want and cutTiles > 0 and d0 == 0 and cut0,
-    ("not known whether indoors: the rooms (%d), the terrain as it is: %d pieces of its tiles (%d in part)"):format(r0, g0, cutTiles))
+    ("not known whether indoors: the rooms (%d), the terrain as it is: %d pieces of its tiles (%d in part), not snapped to pixels"):format(r0, g0, cutTiles))
   M.indoors = false
   M.tick(0.02, 30)
   local r1, o1, g1, d1 = looks()

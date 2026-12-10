@@ -130,11 +130,11 @@ def components(keys, around):
 
 
 def cells(files, adts):
-    """Where each terrain tile shows something, by its 16 x 16 chunks: (x, y) -> 256 booleans, row by row
-    from the north-west. Nothing: chunks of the minimap's flat grey or black, the flat chunks of any
-    colour joined to those and those almost all of those colours, and next to them the chunks half or
-    more of those colours (their edges); bits of something under 30 chunks are left out, holes of nothing
-    under 4 chunks inside something filled.
+    """What each terrain tile shows, by its 16 x 16 chunks: (x, y) -> 256 of 0 (nothing), 1 (one flat
+    colour, as round a place: drawn, but no part of where it is) or 2 (the place), row by row from the
+    north-west. Nothing: chunks of the minimap's flat grey or black, those joined to them almost all of
+    those colours, and next to them the chunks half or more of those colours (their edges); bits of
+    something under 30 chunks are left out, holes of nothing under 24 chunks inside something filled.
     A tile whose picture isn't among the files (whole) or can't be read: not in it (all something).
     (Needs Pillow and numpy; without them, none is.)"""
     try:
@@ -180,7 +180,7 @@ def cells(files, adts):
     void, todo = set(seed), list(seed)
     while todo:
         for n in around(todo.pop()):
-            if n not in void and (n in flat or (n in part and part[n] >= 0.85 and even[n] < 16)):
+            if n not in void and (n in seed or (n in part and part[n] >= 0.85 and even[n] < 16)):
                 void.add(n)
                 todo.append(n)
     void |= {n for k in void for n in around(k) if n in part and n not in void
@@ -190,9 +190,10 @@ def cells(files, adts):
         if len(comp) < 30:
             some -= comp
     for comp in components(set(part) - some, around):
-        if len(comp) < 4 and all(n in part for k in comp for n in around(k)):
+        if len(comp) < 24 and all(n in part for k in comp for n in around(k)):
             some |= comp
-    return {(tx, ty): [(tx * 16 + c, ty * 16 + r) in some for r in range(16) for c in range(16)] for (tx, ty) in info}
+    return {(tx, ty): [(2 if k not in flat else 1) if k in some else 0
+                       for k in ((tx * 16 + c, ty * 16 + r) for r in range(16) for c in range(16))] for (tx, ty) in info}
 
 
 def rects(mask):
@@ -216,11 +217,14 @@ def rects(mask):
 
 
 def shown_box(x, y, mask):
-    """The part of a terrain tile (north edge x, west edge y) that shows something: x0, y0, x1, y1."""
+    """The part of a terrain tile (north edge x, west edge y) that shows the place (not only flat colour):
+    x0, y0, x1, y1 (None: none of it)."""
     if mask is None:
         return x - ADT, y - ADT, x, y
-    rows = [i // 16 for i, v in enumerate(mask) if v]
-    cols = [i % 16 for i, v in enumerate(mask) if v]
+    rows = [i // 16 for i, v in enumerate(mask) if v == 2]
+    cols = [i % 16 for i, v in enumerate(mask) if v == 2]
+    if not rows:
+        return None
     return x - (max(rows) + 1) * CH, y - (max(cols) + 1) * CH, x - min(rows) * CH, y - min(cols) * CH
 
 
@@ -286,23 +290,23 @@ def build(files, mmt_csv, map_csv, need=None):
             continue
         # the map: terrain tiles (where they show something), then the WMOs' tiles
         some = cells(files, adts)
-        void = 1 - sum(sum(mask) for mask in some.values()) / (256 * len(some)) if some else 0
+        void = sum(1 for mask in some.values() for v in mask if not v) / (256 * len(some)) if some else 0
         terrain, has = [], {(t['x'], t['y']) for t in adts if t['minimap']}
         for t in adts:
             mask = some.get((t['x'], t['y']))
             if not t['minimap'] or (mask is not None and not any(mask)):
                 continue
-            terrain.append((t['minimap'], T - t['y'] * ADT, T - t['x'] * ADT, None if mask is None or all(mask) else mask))
+            terrain.append((t['minimap'], T - t['y'] * ADT, T - t['x'] * ADT, mask))
 
         def on_terrain(x, y):
-            """Whether the terrain's tiles show something at x, y."""
+            """Whether the terrain's tiles show the place at x, y (not nothing, nor flat colour)."""
             tx, ty = int((T - y) // ADT), int((T - x) // ADT)
             mask = some.get((tx, ty))
             if mask is None:
                 return (tx, ty) in has
             r = min(15, max(0, int(((T - x) - ty * ADT) // CH)))
             c = min(15, max(0, int(((T - y) - tx * ADT) // CH)))
-            return mask[r * 16 + c]
+            return mask[r * 16 + c] == 2
 
         wtiles, boxes, outdoor = [], [], [0, 0]
         for p in places.values():
@@ -418,7 +422,8 @@ def areas(m):
     pad = 0.06
     if m['void'] >= 0.5:
         items = [room_item(t) for t in tiles]
-        items += [shown_box(x, y, mask) + (256 if mask is None else sum(mask), None, None) for _, x, y, mask in m['terrain']]
+        items += [shown_box(x, y, mask) + (256 if mask is None else mask.count(2), None, None)
+                  for _, x, y, mask in m['terrain'] if shown_box(x, y, mask)]
         cs = sorted(clusters(items), key=lambda c: -c['w'])
         keep = [c for c in cs if c is cs[0] or c['w'] >= max(150, 0.05 * cs[0]['w']) or c['rooms'] >= max(20, 0.15 * len(tiles))]
     elif len(tiles) < 10:
@@ -488,7 +493,7 @@ def lua(maps):
             # (only the tiles near a part shown)
             if any(x - ADT < p['box'][2] and x > p['box'][0] and y - ADT < p['box'][3] and y > p['box'][1] for p in parts):
                 t += [str(tf), num(x), num(y)]
-                if mask is not None:
+                if mask is not None and not all(mask):
                     cut.append('      [%d] = { %s },' % (len(t) // 3, ', '.join(str(v) for q in rects(mask) for v in q)))
         out.append('    t = { %s },' % ', '.join(t))
         if cut:
@@ -522,7 +527,7 @@ def main(argv):
     maps = build(argv[0], argv[1], argv[2])
     open(argv[3], 'w', newline='\n').write(lua(maps))
     for mid, m in sorted(maps.items()):
-        print(mid, m['name'], len(m['terrain']), 'terrain (%d in part),' % sum(1 for t in m['terrain'] if t[3]),
+        print(mid, m['name'], len(m['terrain']), 'terrain (%d in part),' % sum(1 for t in m['terrain'] if t[3] and not all(t[3])),
               len(m['wmo']), 'tiles (outdoor: %d left out, %d kept),' % tuple(m['outdoor']),
               len(areas(m)), 'part(s)', file=sys.stderr)
     return 0

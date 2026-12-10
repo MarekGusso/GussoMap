@@ -931,6 +931,9 @@ function D.drawTiled(fl, w, h)
       local t = pool[n]
       if not t then
         t = D.art:CreateTexture(nil, "BORDER")
+        -- (not snapped to whole pixels: the pieces meet without hairline gaps between them)
+        if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(false) end
+        if t.SetTexelSnappingBias then t:SetTexelSnappingBias(0) end
         pool[n] = t
       end
       t:ClearAllPoints()

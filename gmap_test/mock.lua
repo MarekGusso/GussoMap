@@ -354,6 +354,8 @@ function Region:SetAtlas(a) self.atlas = a end
 function Region:SetColorTexture(r, g, b, a) self.color = { r, g, b, a } end
 function Region:SetGradient(o, a, b) self.gradient = { o, a, b } end
 function Region:SetTexCoord(...) self.tc = { ... } end
+function Region:SetSnapToPixelGrid(v) self.snap = v end
+function Region:SetTexelSnappingBias(v) self.snapBias = v end
 function Region:SetRotation(r) assert(type(r) == "number") self.rotation = r end
 function Region:SetVertexColor(r, g, b) self.vc = { r, g, b } end
 function Region:GetVertexColor() local c = self.vc or { 1, 1, 1 } return c[1], c[2], c[3] end
