@@ -1999,6 +1999,70 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
+-- a raid of Forever's own out after the places' list (Hyjal Summit): its map of tiles knows it; where
+-- its entrance is, nothing says - the flight masters of both continents tried, the one the game guides
+-- to from there kept
+do
+  local Loc = ns.Locate
+  local TM = ns.DungeonTiles[2981]
+  local known = false
+  for _, e in ipairs(ns.MapPlaces.instances) do
+    for _, i in ipairs(e[4]) do if i[1] == 2981 then known = true end end
+  end
+  check(TM and TM.n == "Hyjal Summit" and TM.raid and not known, "Hyjal Summit: in the maps of tiles, not in the places' list")
+  M.taxi, M.facing, M.speed = ns.TaxiSpots, nil, 0
+  M.routeCont = 1
+  M.instance, M.instanceKind, M.instanceID = true, "raid", 2981
+  M.best, M.pos = nil, nil
+  local a = TM.a[1]
+  local low
+  for i = 1, #TM.w, 8 do
+    if not low or math.abs(TM.w[i + 1] - (a[1] + a[3]) / 2) + math.abs(TM.w[i + 2] - (a[2] + a[4]) / 2) <
+      math.abs(low[2] - (a[1] + a[3]) / 2) + math.abs(low[3] - (a[2] + a[4]) / 2) then
+      low = { unpack(TM.w, i, i + 7) }
+    end
+  end
+  M.inside = { low[2], low[3], low[7] + 2 }
+  M.stQuest, M.nav = 10, {}
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD")
+  M.now = M.now + 300
+  GussoMap_Toggle()
+  check(D.frame:IsShown() and D.inst and D.inst[1] == 2981 and D.inst[2] == "Hyjal Summit" and D.inst[3] == true
+    and D.floors and D.floors.tiled and D.floors[D.floorIdx].part == a and D.levels.text:find("raid", 1, true),
+    "inside Hyjal Summit: its map of tiles, a raid")
+  local t0 = M.now
+  for _ = 1, 600 do
+    M.tick(0.02)
+    if Loc.state == "found" and D.you.shown then break end
+  end
+  check(Loc.running and Loc.state == "found" and D.you.shown and M.now - t0 < 8,
+    ("found there though half the flight masters tried aren't guided to (%.1f s)"):format(M.now - t0))
+  M.tick(0.02, 100)
+  local x, y = Loc.get(M.now)
+  check(x and math.abs(x - M.inside[1]) < 5 and math.abs(y - M.inside[2]) < 5, ("where you are (%.1f, %.1f off)"):format(
+    x and x - M.inside[1] or -1, y and y - M.inside[2] or -1))
+  local db = ns.db()
+  local kal, all = 0, 0
+  for _ = 1, 300 do
+    M.tick(0.02)
+    local p = M.nav.kind == 2 and ns.TaxiSpots[M.nav.id]
+    if p then
+      all = all + 1
+      if p[4] == 1 then kal = kal + 1 end
+    end
+  end
+  check(all > 0 and kal / all > 0.75, ("the flight masters turned to now: Kalimdor's mostly (%d of %d)"):format(kal, all))
+  f:Hide()
+  check(not Loc.running and M.stQuest == 10, "closed: the quest guided to again")
+  check(#M.errors == 0, "no errors")
+  if db then db.taxiBad = nil end
+  M.routeCont, M.inside, M.stQuest = nil, nil, nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD")
+end
+
 ---------------------------------------------------------------------------------------------------
 -- its own settings: the gear in the title bar, /gmap settings
 ---------------------------------------------------------------------------------------------------

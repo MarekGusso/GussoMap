@@ -51,6 +51,7 @@ local good = 0               -- distances believed since the filter was set goin
 local mid = { 0, 0, 0 }      -- the dungeon's middle, the flight masters' height (or the dungeon's own)
 local box = { 0, 0, 0, 0 }   -- the dungeon's floors, all of them: x0, y0, x1, y1
 local zKnown, height = false, HEIGHT   -- (the dungeon's height known, and how far from it you may be)
+local onCont                           -- the continent whose flight masters the game guides to here (nil: not known yet)
 local flights, spare, mine = {}, {}, {}
 local turn, turnedAt, before, last = 0, 0, nil, nil
 local holdUntil, lastHeard, nextSpeed = 0, 0, 0
@@ -217,7 +218,8 @@ local function choose(cx, cy, cont)
     local d = sqrt(dx * dx + dy * dy)
     if d >= NEAR and (bad[id] or 0) < 3 then
       local cost = d + (p[4] == cont and 0 or 30000) + (bad[id] or 0) * 10000
-      all[#all + 1] = { id = id, x = p[1], y = p[2], z = p[3], c = p[4], way = (atan2(dy, dx) + pi) / (2 * pi), cost = cost }
+      all[#all + 1] = { id = id, x = p[1], y = p[2], z = p[3], c = p[4], way = (atan2(dy, dx) + pi) / (2 * pi), cost = cost,
+        dist = d + (bad[id] or 0) * 10000 }
     end
   end
   table.sort(all, function(a, b) return a.cost < b.cost end)
@@ -242,6 +244,38 @@ local function choose(cx, cy, cont)
     if chosen[half + k] then order[#order + 1] = chosen[half + k] end
   end
   return order, rest
+end
+
+-- the dungeon's continent not known (one of Forever's own, its entrance not in the places' list): half
+-- of each continent's (the game guides to one of them), side by side; the rest by distance alone
+local function chooseBoth(cx, cy)
+  local o0, r0 = choose(cx, cy, 0)
+  local o1, r1 = choose(cx, cy, 1)
+  local own = { [0] = {}, [1] = {} }   -- (each continent's own, the nearest each way, in their order)
+  for _, f in ipairs(o0) do if f.c == 0 then own[0][#own[0] + 1] = f end end
+  for _, f in ipairs(o1) do if f.c == 1 then own[1][#own[1] + 1] = f end end
+  local chosen, used, rest = {}, {}, {}
+  local i = 1
+  while #chosen < FLIGHTS and (own[0][i] or own[1][i]) do
+    for c = 0, 1 do
+      local f = own[c][i]
+      if f and #chosen < FLIGHTS then
+        chosen[#chosen + 1] = f
+        used[f.id] = true
+      end
+    end
+    i = i + 1
+  end
+  for _, list in ipairs({ o0, r0, o1, r1 }) do
+    for _, f in ipairs(list) do
+      if not used[f.id] then
+        used[f.id] = true
+        rest[#rest + 1] = f
+      end
+    end
+  end
+  table.sort(rest, function(a, b) return a.dist < b.dist end)
+  return chosen, rest
 end
 
 local function mark(id, ok)
@@ -359,6 +393,15 @@ local function heard(f, now)
   if not f.ok then
     f.ok = true
     mark(f.id, true)
+  end
+  -- (the continent the game guides to here, now known: its flight masters first among the spare ones)
+  if onCont == nil and f.c ~= nil then
+    onCont = f.c
+    table.sort(spare, function(a, b)
+      local x, y = a.c == onCont and 0 or 1, b.c == onCont and 0 or 1
+      if x ~= y then return x < y end
+      return a.dist < b.dist
+    end)
   end
   if L.state == "none" then L.state = "finding" end
   -- (sure enough where you are, and three distances agreeing: shown, with a ping)
@@ -483,7 +526,12 @@ function L.start(key, frames, continent, zmid, zspan)
   end
   if n == 0 then return false end
   cx, cy = cx / n, cy / n
-  flights, spare = choose(cx, cy, continent)
+  onCont = continent
+  if continent == nil then
+    flights, spare = chooseBoth(cx, cy)
+  else
+    flights, spare = choose(cx, cy, continent)
+  end
   if #flights < 4 then return false end
   mine = {}
   local hz = 0

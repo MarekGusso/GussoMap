@@ -437,6 +437,7 @@ function D.hereFloor(floors, key)
 end
 
 -- the dungeon you're in: its entry (the wing, where it has wings), the floor you're on, its ID
+local tiledOnlyInst = {}
 function D.here()
   local id = D.instanceID()
   if not id then return end
@@ -445,6 +446,12 @@ function D.here()
     for _, inst in ipairs(e[4]) do
       if inst[1] == id then list[#list + 1] = inst end
     end
+  end
+  -- (one of Forever's own the places' list hasn't yet - a raid out after it: its map of tiles has it)
+  local tm = #list == 0 and ns.DungeonTiles and ns.DungeonTiles[id]
+  if tm and type(tm.n) == "string" then
+    tiledOnlyInst[id] = tiledOnlyInst[id] or { id, tm.n, tm.raid == true }
+    list[1] = tiledOnlyInst[id]
   end
   if #list == 0 then return end
   local inst = list[1]

@@ -68,6 +68,7 @@ M.navRound = os.getenv("NAVROUND") == "1"                -- (whole yards, as the
 local function pinDistance(id)
   local p = M.inside and M.taxi and id and M.taxi[id]
   if not p or M.noRoute[id] then return 0 end
+  if M.routeCont and p[4] ~= M.routeCont then return 0 end   -- (only one continent's guided to from here)
   local dx, dy, dz = M.inside[1] - p[1], M.inside[2] - p[2], M.inside[3] - p[3]
   local d = math.sqrt(dx * dx + dy * dy + dz * dz) + (math.random() * 2 - 1) * M.navNoise
   if M.navRound then d = math.floor(d + 0.5) end

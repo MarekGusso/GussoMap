@@ -50,7 +50,7 @@ def dungeons(map_csv):
     out = {}
     for r in csv.DictReader(open(map_csv, encoding='utf-8')):
         if r['InstanceType'] in ('1', '2') and int(r['ID']) >= 2700 and int(r['WdtFileDataID'] or 0):
-            out[int(r['ID'])] = (int(r['WdtFileDataID']), r['MapName_lang'])
+            out[int(r['ID'])] = (int(r['WdtFileDataID']), r['MapName_lang'], r['InstanceType'] == '2')
     return out
 
 
@@ -123,9 +123,9 @@ def build(files, mmt_csv, map_csv, need=None):
     for r in csv.DictReader(open(mmt_csv)):
         tiles_of[int(r['WMOID'])].append((int(r['GroupNum']), int(r['BlockX']), int(r['BlockY']), int(r['FileDataID'])))
     if need == 'wdt':
-        return sorted(w for w, _ in maps.values())
+        return sorted(m[0] for m in maps.values())
     wanted, out = set(), {}
-    for mid, (wdt, name) in sorted(maps.items()):
+    for mid, (wdt, name, raid) in sorted(maps.items()):
         b = read(files, wdt)
         if not b:
             continue
@@ -179,7 +179,7 @@ def build(files, mmt_csv, map_csv, need=None):
                 wtiles.append((tf, W[0] + sc * c[0], W[1] + sc * c[1], lw * sc, lh * sc, ang, min(zs), max(zs)))
         if not (wtiles or terrain):
             continue
-        out[mid] = {'name': name, 'terrain': terrain, 'wmo': sorted(wtiles, key=lambda t: (t[6], t[0])), 'placed': boxes}
+        out[mid] = {'name': name, 'raid': raid, 'terrain': terrain, 'wmo': sorted(wtiles, key=lambda t: (t[6], t[0])), 'placed': boxes}
     return sorted(wanted) if need else out
 
 
@@ -271,12 +271,13 @@ def lua(maps):
            '-- which way it is from the first, the dungeon\'s own); t: terrain tiles, by three: texture, north and',
            '-- west edge (533.33 yards a side); w: tiles of its buildings and caves, by eight: texture, middle x,',
            '-- y, size across and up (yards), turn (degrees, anticlockwise), the room\'s lowest and highest point',
-           '-- (z). Lowest rooms first.',
+           '-- (z). Lowest rooms first. n: its name (raid: a raid), for one the places\' list hasn\'t yet.',
            'local _, ns = ...',
            'ns.DungeonTiles = {']
     for mid, m in sorted(maps.items()):
         parts = areas(m)
         out.append('  [%d] = { -- %s' % (mid, m['name']))
+        out.append('    n = "%s",%s' % (m['name'].replace('"', '\\"'), ' raid = true,' if m['raid'] else ''))
         a = []
         for p in parts:
             v = [num(c) for c in p['box']]
