@@ -911,16 +911,20 @@ function D.layout()
 end
 
 ---------------------------------------------------------------------------------------------------
--- a map of the game's minimap tiles (Forever's own dungeons, DungeonTiles.lua): the terrain's, then the
--- rooms' (the lowest first, the higher over them), each where it lies in the part shown (fl.part: x0,
--- y0, x1, y1 of the world); off it, not drawn. nil: none (another floor)
+-- a map of the game's minimap tiles (Forever's own dungeons, DungeonTiles.lua): the terrain's (where they
+-- show something: a tile in part by its rectangles), then the rooms' (the lowest first, the higher over
+-- them), each where it lies in the part shown (fl.part: x0, y0, x1, y1 of the world); off it, not
+-- drawn. nil: none (another floor)
 ---------------------------------------------------------------------------------------------------
 local ADT = 1600 / 3   -- (a terrain tile's side, yards)
+local CHUNK = ADT / 16 -- (the rectangles' unit)
+local DIM = 0.35       -- the terrain under the rooms shown indoors
 
 function D.drawTiled(fl, w, h)
-  local n, pool = 0, D.tt
+  local n, pool, ground = 0, D.tt, 0
+  local tm = fl and fl.tm
   if fl then
-    local a, tm = fl.part, fl.tm
+    local a = fl.part
     local sx, sy = w / (a[4] - a[2]), h / (a[3] - a[1])
     local function tex()
       n = n + 1
@@ -932,22 +936,38 @@ function D.drawTiled(fl, w, h)
       t:ClearAllPoints()
       return t
     end
-    local t = tm.t
+    -- (a terrain tile's piece: its north-west corner x, y, its size, and its part of the picture)
+    local function piece(fid, x, y, across, up, l, r, top, bottom)
+      local tx = tex()
+      tx:SetDrawLayer("BORDER", 0)
+      tx:SetTexture(fid, nil, nil, "TRILINEAR")
+      tx:SetRotation(0)
+      tx:SetTexCoord(l, r, top, bottom)
+      tx:SetPoint("TOPLEFT", D.art, "TOPLEFT", (a[4] - y) * sx, -(a[3] - x) * sy)
+      tx:SetSize(across * sx, up * sy)
+      tx:SetVertexColor(0.8, 0.8, 0.8)
+      tx:SetAlpha(1)
+      tx.z0, tx.z1, tx.out = nil, nil, nil
+      tx:Show()
+    end
+    local t, cut = tm.t, tm.c
     for i = 1, #t, 3 do
       local x, y = t[i + 1], t[i + 2]
       if x > a[1] and x - ADT < a[3] and y > a[2] and y - ADT < a[4] then
-        local tx = tex()
-        tx:SetDrawLayer("BORDER", 0)
-        tx:SetTexture(t[i], nil, nil, "TRILINEAR")
-        tx:SetRotation(0)
-        tx:SetPoint("TOPLEFT", D.art, "TOPLEFT", (a[4] - y) * sx, -(a[3] - x) * sy)
-        tx:SetSize(ADT * sx, ADT * sy)
-        tx:SetVertexColor(0.8, 0.8, 0.8)
-        tx:SetAlpha(1)
-        tx.z0, tx.z1 = nil, nil
-        tx:Show()
+        ground = ground + 1
+        local q = cut and cut[(i + 2) / 3]
+        if q then
+          for j = 1, #q - 3, 4 do
+            local c0, r0, c1, r1 = q[j], q[j + 1], q[j + 2], q[j + 3]
+            piece(t[i], x - r0 * CHUNK, y - c0 * CHUNK, (c1 - c0) * CHUNK, (r1 - r0) * CHUNK, c0 / 16, c1 / 16, r0 / 16, r1 / 16)
+          end
+        else
+          piece(t[i], x, y, ADT, ADT, 0, 1, 0, 1)
+        end
       end
     end
+    local outdoor = {}
+    for _, k in ipairs(tm.g or {}) do outdoor[k] = true end
     local r = tm.w
     local count = #r / 8
     for i = 1, #r, 8 do
@@ -957,36 +977,60 @@ function D.drawTiled(fl, w, h)
         local tx = tex()
         tx:SetDrawLayer("ARTWORK", math.min(7, -8 + math.floor(16 * (i - 1) / 8 / count)))
         tx:SetTexture(r[i], nil, nil, "TRILINEAR")
+        tx:SetTexCoord(0, 1, 0, 1)
         tx:SetPoint("CENTER", D.art, "TOPLEFT", (a[4] - y) * sx, -(a[3] - x) * sy)
         tx:SetSize(rw * sx, rh * sy)
         local turn = math.rad(r[i + 5])
         tx:SetRotation(turn)
         tx:SetVertexColor(1, 1, 1)
         tx.x, tx.y, tx.w, tx.h, tx.c, tx.s, tx.z0, tx.z1 = x, y, rw, rh, math.cos(turn), math.sin(turn), r[i + 6], r[i + 7]
+        tx.out = outdoor[(i + 7) / 8]
         tx:Show()
       end
     end
   end
   for i = n + 1, #pool do pool[i]:Hide() end
-  D.tiledN = n
+  D.tiledN, D.tiledGround, D.tiledOut = n, ground > 0, tm and tm.o == true
   D.level(D.levelZ, true)
 end
 
--- the rooms by your height (z: yours; nil: not known, all shown): those over your head left out, those
--- below you dim
+-- what of the map shows, as on the game's minimap: outdoors its terrain, indoors its rooms (by your
+-- height, z: those over your head left out, those below you dim; nil: not known, all) over its terrain
+-- dimmed. Looked at from elsewhere: a map whose terrain is its map (o) as outdoors, the others as
+-- indoors. Not known whether you're indoors, or a part without terrain: its rooms, its terrain as it is.
+-- (The rooms of outdoor groups the terrain doesn't show: shown outdoors too.)
 function D.level(z, force)
-  if not force and (z == D.levelZ or (z and D.levelZ and math.abs(z - D.levelZ) < 3)) then return end
-  D.levelZ = z
+  local inn = D.inside and D.indoors
+  if not D.inside then inn = not D.tiledOut end
+  if not force and inn == D.levelIn and (z == D.levelZ or (z and D.levelZ and math.abs(z - D.levelZ) < 3)) then return end
+  D.levelZ, D.levelIn = z, inn
+  local rooms, ground = true, 1
+  if D.tiledGround and inn ~= nil then rooms, ground = inn, inn and DIM or 1 end
   for i = 1, D.tiledN or 0 do
     local t = D.tt[i]
     if t.z0 then
-      if z and t.z0 > z + 6 then
+      if (not rooms and not t.out) or (z and t.z0 > z + 6) then
         t:Hide()
       else
         t:SetAlpha(z and t.z1 < z - 8 and 0.4 or 1)
         t:Show()
       end
+    else
+      t:SetAlpha(ground)
     end
+  end
+end
+
+-- indoors or out, as the game's minimap tells them apart: a few times a second while the map's open in
+-- the dungeon (nil: not known)
+function D.indoorCheck(now)
+  if not D.inside or now - (D.inAt or 0) < 0.25 then return end
+  D.inAt = now
+  local v = plain(call(IsIndoors))
+  if v ~= nil then v = v == true end
+  if v ~= D.indoors then
+    D.indoors = v
+    if D.tiledN then D.level(D.levelZ, true) end
   end
 end
 
@@ -1251,14 +1295,16 @@ function D.report()
   say(("finding you: %s, %d believed, %d doubted in a row, turn %.2f s; flight masters: %s"):format(L.state, i.good,
     i.doubts, i.lag, i.flights))
   if i.x then
-    say(("you: %.1f, %.1f, %.1f (to %.1f yards); on floor %s%s"):format(i.x, i.y, i.z, L.doubt() or -1, tostring(D.youIdx),
-      D.levelZ and (", rooms by the height " .. math.floor(D.levelZ + 0.5)) or ""))
+    say(("you: %.1f, %.1f, %.1f (to %.1f yards); on floor %s%s%s"):format(i.x, i.y, i.z, L.doubt() or -1, tostring(D.youIdx),
+      D.levelZ and (", rooms by the height " .. math.floor(D.levelZ + 0.5)) or "",
+      D.indoors == nil and "" or D.indoors and "; indoors: the rooms" or "; outdoors: the terrain"))
   end
 end
 
 table.insert(ns.hooks.tick, function(now)
   if D.frame and D.frame:IsShown() then
     dragging(now)
+    D.indoorCheck(now)
     D.locate(now)
   end
 end)
@@ -1623,6 +1669,8 @@ function D.open(inst, opts)
   D.spotList = D.mapDJ and DJ.spots(D.mapDJ, D.floors) or nil
   local asked = opts.floor and D.floors and D.floors[opts.floor] and opts.floor or nil
   D.inside = D.instanceID() == inst[1] and inst[1] or nil
+  D.indoors, D.inAt = nil, 0
+  D.indoorCheck(GetTime())
   D.frames = D.floors and D.floors.frames or not D.mapDJ and ns.DungeonFrames and ns.DungeonFrames[inst[1]] or nil
   D.youIdx, D.manualAt, D.zoom, D.panX, D.panY, D.panAt, D.drag = nil, nil, 1, 0, 0, nil, nil
   D.levelZ, D.zoomedTo = nil, nil

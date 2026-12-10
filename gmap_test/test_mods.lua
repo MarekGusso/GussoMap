@@ -2042,6 +2042,54 @@ do
   local x, y = Loc.get(M.now)
   check(x and math.abs(x - M.inside[1]) < 5 and math.abs(y - M.inside[2]) < 5, ("where you are (%.1f, %.1f off)"):format(
     x and x - M.inside[1] or -1, y and y - M.inside[2] or -1))
+  -- as the game's minimap: outdoors its terrain only (where it shows something: a tile in part by its
+  -- rectangles), indoors its rooms over the terrain dimmed; not known: both
+  local function looks()
+    local rooms, outdoorRooms, ground, dim, cutOk = 0, 0, 0, 0, true
+    for i = 1, D.tiledN do
+      local t = D.tt[i]
+      if t.z0 then
+        if t.shown then
+          rooms = rooms + 1
+          if t.out then outdoorRooms = outdoorRooms + 1 end
+        end
+      else
+        ground = ground + 1
+        if t.alpha and t.alpha < 0.5 then dim = dim + 1 end
+        local tc = t.tc
+        if not (tc and #tc == 4 and tc[1] >= 0 and tc[2] <= 1 and tc[1] < tc[2] and tc[3] >= 0 and tc[4] <= 1 and tc[3] < tc[4]
+          and near(t.w / (tc[2] - tc[1]), t.h / (tc[4] - tc[3]) * (D.art.w / D.art.h) * (a[3] - a[1]) / (a[4] - a[2]), 0.5)) then
+          cutOk = false
+        end
+      end
+    end
+    return rooms, outdoorRooms, ground, dim, cutOk
+  end
+  local fa, want, cutTiles = D.floors[D.floorIdx].part, 0, 0
+  for i = 1, #TM.t, 3 do
+    local tx, ty = TM.t[i + 1], TM.t[i + 2]
+    if tx > fa[1] and tx - 1600 / 3 < fa[3] and ty > fa[2] and ty - 1600 / 3 < fa[4] then
+      local q = TM.c and TM.c[(i + 2) / 3]
+      want = want + (q and #q / 4 or 1)
+      if q then cutTiles = cutTiles + 1 end
+    end
+  end
+  local r0, _, g0, d0, cut0 = looks()
+  check(r0 > 0 and g0 == want and cutTiles > 0 and d0 == 0 and cut0,
+    ("not known whether indoors: the rooms (%d), the terrain as it is: %d pieces of its tiles (%d in part)"):format(r0, g0, cutTiles))
+  M.indoors = false
+  M.tick(0.02, 30)
+  local r1, o1, g1, d1 = looks()
+  check(g1 == want and r1 == o1 and d1 == 0, ("outdoors: the terrain only (%d rooms shown, of outdoor groups)"):format(r1))
+  M.indoors = true
+  M.tick(0.02, 30)
+  local r2, _, g2, d2 = looks()
+  check(r2 > 0 and d2 == g2 and g2 == want, ("indoors: the rooms (%d) over the terrain dimmed"):format(r2))
+  M.indoors = false
+  M.tick(0.02, 30)
+  check(select(1, looks()) == r1 and #M.errors == 0, "outdoors again: the terrain only")
+  M.indoors = nil
+  M.tick(0.02, 30)
   local db = ns.db()
   local kal, all = 0, 0
   for _ = 1, 300 do
@@ -2061,6 +2109,25 @@ do
   M.instance, M.instanceKind, M.instanceID = false, nil, nil
   M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
   M.fire("PLAYER_ENTERING_WORLD")
+  -- looked at from elsewhere: a map whose terrain is its map as outdoors, another (Ruins of Lordaeron)
+  -- as indoors; its other parts a turn away, named by which way they are
+  M.indoors = true
+  GussoMap_Toggle()
+  D.open({ 2981, "Hyjal Summit", true })
+  M.tick(0.02, 5)
+  local r3, o3, g3, d3 = looks()
+  check(not D.inside and D.floorIdx == 1 and #D.floors == #TM.a and #TM.a > 1 and g3 > 0 and r3 == o3 and d3 == 0,
+    ("Hyjal Summit from elsewhere: its terrain (%d pieces, %d rooms)"):format(g3, r3))
+  D.turn(1)
+  M.tick(0.02, 3)
+  check(D.floorIdx == 2 and D.floorText.text:find("Map, ", 1, true) and #M.errors == 0, "its next part: \"" .. tostring(D.floorText.text) .. "\"")
+  D.open({ 2999, "Ruins of Lordaeron", false })
+  M.tick(0.02, 5)
+  local r4, _, g4, d4 = looks()
+  check(not ns.DungeonTiles[2999].o and r4 > 0 and g4 > 0 and d4 == g4, ("Ruins of Lordaeron from elsewhere: its rooms (%d) over its terrain dimmed"):format(r4))
+  f:Hide()
+  M.indoors = nil
+  check(#M.errors == 0, "no errors")
 end
 
 ---------------------------------------------------------------------------------------------------

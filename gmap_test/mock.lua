@@ -25,6 +25,7 @@ function GetNormalizedRealmName() return "Firstborn" end
 M.shift = false
 function IsShiftKeyDown() return M.shift end
 function IsInInstance() return M.instance or false end
+function IsIndoors() return M.indoors end   -- (nil: as a client that doesn't say)
 function UnitInParty() return false end
 function UnitInRaid() return nil end
 function GetUnitSpeed() return M.speed or 0 end
