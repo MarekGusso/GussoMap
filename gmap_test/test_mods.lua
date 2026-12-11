@@ -2068,6 +2068,44 @@ do
   lines = {}
   for _, r in ipairs(D.rows) do if r.shown then lines[#lines + 1] = r.text.text end end
   check(table.concat(lines, "\n"):find("Rootsilk Cuffs", 1, true), "a click: what the trash drops")
+  -- a boss marked where you stand (Alt-click, found), its skull there; Gusso Map's own places too
+  local Loc = ns.Locate
+  local get, doubt = Loc.get, Loc.doubt
+  local fr = D.frames[1]
+  local function rowOf(name)
+    for _, r in ipairs(D.rows) do if r.shown and r.boss and r.boss.name == name then return r end end
+  end
+  local function pinOf(name)
+    for _, p in ipairs(D.pins) do if p.shown and p.boss and p.boss.name == name then return p.points[#p.points] end end
+  end
+  Loc.get, Loc.doubt = function() return 700.04, 12.3, 400 end, function() return 30 end
+  M.alt = true
+  rowOf("Chillhowl").scripts.OnClick(rowOf("Chillhowl"), "LeftButton")
+  local unsure = not (GussoMapDB.bossMarks and GussoMapDB.bossMarks["3052"])
+  Loc.doubt = function() return 3 end
+  rowOf("Chillhowl").scripts.OnClick(rowOf("Chillhowl"), "LeftButton")
+  M.alt = false
+  local mk = GussoMapDB.bossMarks and GussoMapDB.bossMarks["3052"] and GussoMapDB.bossMarks["3052"]["Chillhowl"]
+  local u, v = D.toPicture(fr, 700, 12.3)
+  local pc = pinOf("Chillhowl")
+  check(unsure and mk and mk[1] == 700 and mk[2] == 12.3 and mk[3] == 400 and pc and near(pc[4], u * D.art.w, 1) and near(pc[5], -v * D.art.h, 1),
+    "Alt-click a boss, where you are found: marked there, its skull on the map (not while unsure)")
+  D.BOSS_PLACES[3052] = { ["Amethrax"] = { 500, -300, 300 }, ["Chillhowl"] = { 0, 0, 300 } }
+  f:Hide()
+  M.now = M.now + 1
+  GussoMap_Toggle()
+  local pa, pc2 = pinOf("Amethrax"), pinOf("Chillhowl")
+  local ua, va = D.toPicture(D.frames[1], 500, -300)
+  check(pa and near(pa[4], ua * D.art.w, 1) and near(pa[5], -va * D.art.h, 1) and pc2 and near(pc2[4], u * D.art.w, 1),
+    "Gusso Map's own places of bosses on it too, yours first")
+  M.alt, M.shift = true, true
+  rowOf("Chillhowl").scripts.OnClick(rowOf("Chillhowl"), "LeftButton")
+  M.alt, M.shift = false, false
+  local uc = D.toPicture(D.frames[1], 0, 0)
+  local pc3 = pinOf("Chillhowl")
+  check(not GussoMapDB.bossMarks["3052"]["Chillhowl"] and pc3 and near(pc3[4], uc * D.art.w, 1), "Alt-Shift-click: your mark taken away")
+  Loc.get, Loc.doubt = get, doubt
+  D.BOSS_PLACES[3052], GussoMapDB.bossMarks = nil, nil
   f:Hide()
   check(#M.errors == 0, "no errors")
   ForeverDungeonJournal_NS = nil

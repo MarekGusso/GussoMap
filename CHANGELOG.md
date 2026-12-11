@@ -2,6 +2,10 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.15.0
+
+- Mark a boss where it is: inside its dungeon or raid, standing by it once you're found, Alt-click the boss in the list – its skull is on the map there from then on (Alt-Shift-click takes your mark away). For the maps that have no places for their bosses, as The Barrow Deeps'.
+
 ## 2.14.2
 
 - Forever's own raids (The Barrow Deeps, Hyjal Summit): what their trash drops (from DungeonJournal) is listed apart from the bosses – no number, and not counted as a boss still to kill.

@@ -1508,12 +1508,18 @@ local function itemClick(self)
 end
 
 local function bossEnter(self)
-  local p = self.boss.pin
+  local boss = self.boss
+  local p = boss.pin
   if p and p:IsShown() then p.glow:SetVertexColor(1, 0.82, 0.3, 0.9) end
-  if self.boss.loot then
+  local inside = D.inside and D.inst and D.inside == D.inst[1] and not boss.trash
+  if boss.loot or inside then
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
-    GameTooltip:AddLine(self.boss.name, 1, 0.82, 0)
-    GameTooltip:AddLine(D.expanded[self.boss.name] and "Click: hide the loot" or "Click: loot", 0.6, 0.8, 1)
+    GameTooltip:AddLine(boss.name, 1, 0.82, 0)
+    if boss.loot then GameTooltip:AddLine(D.expanded[boss.name] and "Click: hide the loot" or "Click: loot", 0.6, 0.8, 1) end
+    if inside then
+      GameTooltip:AddLine("Alt-click: it's here - where you stand (your arrow on the map)", 0.6, 0.8, 1)
+      if boss.mine then GameTooltip:AddLine("Alt-Shift-click: your mark taken away", 0.6, 0.8, 1) end
+    end
     GameTooltip:Show()
   end
 end
@@ -1647,10 +1653,13 @@ function D.card_()
         local c = killed and 0.55 or 1
         local rw = add(txt, "GameFontHighlight", boss == nb and 1 or c, boss == nb and 0.82 or c, boss == nb and 0.3 or c, 4)
         rw.boss = boss
-        if boss.at or boss.loot then
+        if boss.at or boss.loot or D.inside then
           rw:EnableMouse(true)
           rw.onEnter, rw.onLeave = bossEnter, bossLeave
-          rw.onClick = function(self) D.showLoot(self.boss) end
+          rw.onClick = function(self)
+            if IsAltKeyDown() then return D.markBoss(self.boss, IsShiftKeyDown()) end
+            D.showLoot(self.boss)
+          end
         end
         if boss.loot and D.expanded[boss.name] then
           for _, it in ipairs(boss.loot) do
@@ -1786,24 +1795,10 @@ local function firstTile(fd)
   end
 end
 
--- the journal's way in and bosses where our floors aren't its pictures (m: its map of the dungeon, key:
--- its name for it): on the game's own maps, where its floor is one of them (the same picture: matched by
--- the first tile); else where they lie in the world - by its own reckoning of where its pictures are in the
--- world, turned round - on the floor of ours there (the maps of the game's tiles, the game's maps by their
--- place in the world: the smallest of those it's on). Bosses that have a place of ours keep it
-function D.borrow(m, key)
+-- our floors placed in the world (the maps of the game's tiles; the game's maps where DungeonFrames.lua
+-- places them; the journal's pictures not): their list, their box, the middle of their heights
+function D.placed()
   local floors, frames = D.floors, D.frames
-  if not (floors and type(m) == "table" and type(m.floors) == "table") then return end
-  local same = {}
-  if not floors.dj then
-    for i, fd in ipairs(m.floors) do
-      local fid = type(fd) == "table" and firstTile(fd)
-      for j, fl in ipairs(fid and floors or {}) do
-        if type(fl.tiles) == "table" and fl.tiles[1] == fid then same[i] = j end
-      end
-    end
-  end
-  -- (the world: our floors placed in it, their box, their height)
   local box, z0, z1, placed = { math.huge, math.huge, -math.huge, -math.huge }, nil, nil, {}
   for j, fl in ipairs(frames and floors or {}) do
     local b = frames[j]
@@ -1814,7 +1809,45 @@ function D.borrow(m, key)
       if a and a[5] then z0, z1 = math.min(z0 or a[5], a[5]), math.max(z1 or a[6], a[6]) end
     end
   end
-  local zmid = z0 and (z0 + z1) / 2
+  return placed, box, z0 and (z0 + z1) / 2
+end
+
+-- a point of the world on our floors: { floor, x, y } - the smallest of those it's on (its height, where
+-- given, among those at heights), else the nearest, not 60 yards off; nil: none
+function D.onFloors(wx, wy, wz)
+  local frames = D.frames
+  local best, bd, area
+  for _, j in ipairs((D.placed())) do
+    local b, a = frames[j], D.floors[j].part
+    local dx, dy = math.max(b[1] - wx, 0, wx - b[3]), math.max(b[2] - wy, 0, wy - b[4])
+    local d, ar = dx * dx + dy * dy, (b[3] - b[1]) * (b[4] - b[2])
+    if wz and a and a[5] and (wz < a[5] - 20 or wz > a[6] + 20) then d = d + 1e6 end
+    if not bd or d < bd or (d == bd and ar < area) then best, bd, area = j, d, ar end
+  end
+  if bd and bd >= 1e6 then bd = bd - 1e6 end   -- (at a height none is at: as though not given)
+  if not best or bd > 60 * 60 then return end
+  local u, v = D.toPicture(frames[best], wx, wy)
+  return { best, clamp(u, 0, 1), clamp(v, 0, 1) }
+end
+
+-- the journal's way in and bosses where our floors aren't its pictures (m: its map of the dungeon, key:
+-- its name for it): on the game's own maps, where its floor is one of them (the same picture: matched by
+-- the first tile); else where they lie in the world - by its own reckoning of where its pictures are in the
+-- world, turned round - on the floor of ours there (the maps of the game's tiles, the game's maps by their
+-- place in the world: the smallest of those it's on). Bosses that have a place of ours keep it
+function D.borrow(m, key)
+  local floors = D.floors
+  if not (floors and type(m) == "table" and type(m.floors) == "table") then return end
+  local same = {}
+  if not floors.dj then
+    for i, fd in ipairs(m.floors) do
+      local fid = type(fd) == "table" and firstTile(fd)
+      for j, fl in ipairs(fid and floors or {}) do
+        if type(fl.tiles) == "table" and fl.tiles[1] == fid then same[i] = j end
+      end
+    end
+  end
+  local placed, box, zmid = D.placed()
   -- (a point of its floor i: where on ours - { floor, x, y }; nil: nowhere)
   local function place(i, x, y)
     if same[i] then return { same[i], x, y } end
@@ -1826,17 +1859,7 @@ function D.borrow(m, key)
     if not wx and zmid then wx, wy = DJ.toWorld(k, x, y, box, zmid) end
     if not wx and type(key) == "string" and #m.floors == 1 then wx, wy = DJ.toWorld(key, x, y, box, nil) end
     if not wx then return end
-    -- (the floors it's on, the smallest; else the nearest, not far)
-    local best, bd, area
-    for _, j in ipairs(placed) do
-      local b = frames[j]
-      local dx, dy = math.max(b[1] - wx, 0, wx - b[3]), math.max(b[2] - wy, 0, wy - b[4])
-      local d, ar = dx * dx + dy * dy, (b[3] - b[1]) * (b[4] - b[2])
-      if not bd or d < bd or (d == 0 and bd == 0 and ar < area) then best, bd, area = j, d, ar end
-    end
-    if not best or bd > 60 * 60 then return end
-    local u, v = D.toPicture(frames[best], wx, wy)
-    return { best, clamp(u, 0, 1), clamp(v, 0, 1) }
+    return D.onFloors(wx, wy)
   end
   local e = m.entrance
   if type(e) == "table" and tonumber(e.x) and tonumber(e.y) then
@@ -1865,6 +1888,76 @@ function D.borrow(m, key)
   end
 end
 
+-- bosses' places in the world, where none of the maps of the dungeon has them: Gusso Map's own, measured
+-- standing by them ([instance mapID] = { [boss] = { x, y, z } }), and yours, marked the same way (Alt-click
+-- a boss inside, standing by it, found: GussoMapDB.bossMarks) - yours first. On a floor of ours placed in
+-- the world, in place of anything else there
+local BOSS_PLACES = {
+}
+D.BOSS_PLACES = BOSS_PLACES
+
+function D.places(id)
+  local db = ns.db()
+  local mine = db and type(db.bossMarks) == "table" and db.bossMarks[tostring(id)]
+  mine = type(mine) == "table" and mine or {}
+  local ours = BOSS_PLACES[id] or {}
+  for _, boss in ipairs(D.bosses or {}) do
+    if boss.name and not boss.trash then
+      local p, m = mine[boss.name], true
+      for _, a in ipairs(type(boss.aliases) == "table" and boss.aliases or {}) do p = p or mine[a] end
+      if not p then
+        p, m = ours[boss.name], nil
+        for _, a in ipairs(type(boss.aliases) == "table" and boss.aliases or {}) do p = p or ours[a] end
+      end
+      local at = type(p) == "table" and tonumber(p[1]) and tonumber(p[2]) and D.onFloors(p[1], p[2], tonumber(p[3]))
+      if at then
+        local list = {}
+        for _, a in ipairs(boss.ats or { boss.at }) do
+          if a[1] ~= at[1] then list[#list + 1] = a end
+        end
+        list[#list + 1] = at
+        boss.ats, boss.mine = list, m
+        if not (boss.at and boss.at[1] ~= at[1]) then boss.at = at end
+      end
+    end
+  end
+end
+
+-- a boss marked where you stand (inside its dungeon, found; remove: the mark taken away), its skull then
+-- there on the map
+function D.markBoss(boss, remove)
+  local db = ns.db()
+  local inst = D.inst
+  if not (db and inst and boss and boss.name and not boss.trash) then return end
+  local key = tostring(inst[1])
+  local marks = type(db.bossMarks) == "table" and db.bossMarks or {}
+  if remove then
+    if type(marks[key]) == "table" and marks[key][boss.name] then
+      marks[key][boss.name] = nil
+      ns.say(boss.name .. ": your mark taken away")
+    end
+  else
+    local Loc = ns.Locate
+    local x, y, z = Loc.get(GetTime())
+    local d = Loc.doubt and Loc.doubt()
+    if D.inside ~= inst[1] then return ns.say("a boss is marked inside its dungeon, standing by it") end
+    if not (x and d and d < 15) then
+      return ns.say("where you are isn't found yet: turn the camera round slowly, stopping now and then, then Alt-click again")
+    end
+    local function r(v) return v and math.floor(v * 10 + 0.5) / 10 end
+    marks[key] = type(marks[key]) == "table" and marks[key] or {}
+    marks[key][boss.name] = { r(x), r(y), r(z), r(d) }
+    db.bossMarks = marks
+    ns.say(("%s: marked where you stand (%.1f, %.1f), to some %d yards"):format(boss.name, x, y, math.max(1, math.floor(d + 0.5))))
+  end
+  -- (its place again, everyone's)
+  D.bosses = D.collect(inst)
+  D.borrow(DJ.map(inst))
+  D.places(inst[1])
+  D.layout()
+  D.card_()
+end
+
 -- inst: { instance mapID, name, raid, min level, max level } (OpenMapData\Places.lua); opts: floor (the
 -- one to show), inside (the instance you're in: kills, the floor you're on)
 function D.open(inst, opts)
@@ -1885,6 +1978,7 @@ function D.open(inst, opts)
   D.hereIdx = D.inside and (asked or D.hereFloor(D.floors, inst[1])) or nil
   D.bosses = D.collect(inst)
   D.borrow(DJ.map(inst))
+  D.places(inst[1])
   D.expanded = {}
   -- the floor: the one asked for, the one you're on, a wing's own, the way in's (the journal's), else
   -- the first
