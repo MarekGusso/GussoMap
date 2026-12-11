@@ -56,6 +56,7 @@ local DWELL = 0.04       -- seconds a flight master's marker is read, once it's 
 local SLOW = 0.06        -- ... and where the marker's slower than this to turn: 0.12 s, kept while you turn
 local WAIT = 1.2         -- seconds with no marker: the game won't guide to that one
 local WAIT_ZERO = 0.4    -- ... with nothing guided to at all
+local WAIT_QUICK = 0.6   -- ... the marker known to turn the next frame
 local JUMP = 10          -- screen units (768 high): a marker that moves this much at once has turned
 local WINDOW = 2.5       -- seconds of markers a first fix is found from (the camera still meanwhile)
 local FIT = 3            -- a first fix fitting worse than this (sigmas, on the whole) isn't one
@@ -747,7 +748,7 @@ local function candidates(cont)
 end
 
 local function usable(t, now)
-  return not t.bad and (not K.cont or t.c == K.cont) and t ~= K.cur
+  return not t.bad and (not K.cont or t.c == K.cont) and (K.cont or not K.guess or t.c == K.guess) and t ~= K.cur
 end
 
 -- the next one: where you're known, one the camera should see (the one seen longest ago), every third
@@ -820,6 +821,9 @@ local function turnTo(t, now)
   K.curAt, K.arrived, K.jumped, K.samples, K.counted, K.gone = now, false, false, 0, false, false
   if not t then return end
   t.tried = now
+  -- (the continent the game guides to from here not known yet: the next one from the other - one of the
+  -- two shows no marker, and so costs a moment at most)
+  if not K.cont and t.c then K.guess = 1 - t.c end
   if not pcall(C_SuperTrack.SetSuperTrackedMapPin, TAXI, t.id) then K.holdUntil = now + 1 end
   S.log(fmt("T,%.3f,%d", now - K.t0, t.id))
 end
@@ -832,6 +836,7 @@ end
 -- seen, nothing's remembered (the game may show none here): six in turn without one, said so
 local function missed(t, now)
   t.miss = (t.miss or 0) + 1
+
   if not K.anySeen then
     K.silent = (K.silent or 0) + 1
     if K.silent >= 6 and L.state ~= "nomarker" then
@@ -1096,7 +1101,8 @@ local function step(now)
   if not x then
     -- (gone a moment, as it turns: the next one seen is the new one's)
     K.last, K.last2, K.gone = nil, nil, true
-    if waited > WAIT then return missed(t, now) end
+    -- (the marker known to turn at once: a moment's enough to tell)
+    if waited > ((#K.lags >= 3 and (K.lag or 1) < 0.05) and WAIT_QUICK or WAIT) then return missed(t, now) end
     return
   end
   if not K.anySeen then
@@ -1229,6 +1235,7 @@ function S.start(key, frames, continent, zmid, zspan, hint)
   K.cont = continent
   K.cands, K.around = candidates(continent)
   if #K.around < 3 then return false end
+  K.guess = nil
   local hz, nz = 0, 0
   for k = 1, min(8, #K.cands) do hz, nz = hz + K.cands[k].z, nz + 1 end
   -- (your height: the dungeon's, where it's known; where you were found in it before; else the flight
