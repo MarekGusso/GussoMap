@@ -76,6 +76,8 @@ end
 local DJ = {}
 D.DJ = DJ
 local DJ_ALIAS = { ["stormwind stockade"] = { "stockade" }, ["stratholme"] = { "stratholme: living", "stratholme: undead" } }
+-- (its maps of another to borrow from as well: Blackrock Spire's two halves have one way in, on Upper's map)
+local DJ_MAP_ALIAS = { ["lower blackrock spire"] = { "upper blackrock spire" } }
 
 function DJ.get()
   local dj = rawget(_G, "ForeverDungeonJournal_NS")
@@ -128,6 +130,21 @@ function DJ.map(inst)
     if type(m) == "table" and isNamed(dj, key, want, names) then found, n, at = m, n + 1, key end
   end
   if n == 1 then return found, at end
+end
+
+-- all its maps of a dungeon (a dungeon of several wings may have one a wing, as Stratholme): { { m, key } }
+function DJ.maps(inst)
+  local dj = DJ.get()
+  local maps = dj and type(dj.DUNGEON_MAPS) == "table" and dj.DUNGEON_MAPS
+  local out = {}
+  if not maps then return out end
+  local want, names = wanted(inst)
+  for _, a in ipairs(DJ_MAP_ALIAS[want] or {}) do names[a] = true end
+  for key, m in pairs(maps) do
+    if type(m) == "table" and isNamed(dj, key, want, names) then out[#out + 1] = { m, key } end
+  end
+  table.sort(out, function(a, b) return a[2] < b[2] end)
+  return out
 end
 
 -- where the journal puts a point of the world on its picture of a floor (key: the floor's uiMapID, else
@@ -589,7 +606,11 @@ function D.isKilled(boss)
   for _, a in ipairs(type(boss.aliases) == "table" and boss.aliases or {}) do
     if r.killed[plainName(a)] then return true end
   end
-  return false
+  if type(boss.kids) ~= "table" or #boss.kids == 0 then return false end
+  for _, k in ipairs(boss.kids) do
+    if not r.killed[plainName(k)] then return false end
+  end
+  return true
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -913,7 +934,7 @@ end
 local function nextBoss()
   if not D.inside then return end
   for _, b in ipairs(D.bosses) do
-    if not b.header and not b.trash and not D.isKilled(b) then return b end
+    if not b.header and not b.trash and not b.sub and not D.isKilled(b) then return b end
   end
 end
 
@@ -967,15 +988,16 @@ function D.layout()
   -- the bosses on this floor: killed ones checked and dim, the next one lit
   local n, nb = 0, nextBoss()
   for _, boss in ipairs(D.bosses) do
-    local at
+    local here = {}
     for _, a in ipairs(boss.ats or { boss.at }) do
-      if a[1] == D.floorIdx then at = a end
+      if a[1] == D.floorIdx then here[#here + 1] = a end
     end
-    if at then
+    boss.pin = nil
+    for _, at in ipairs(here) do
       n = n + 1
       local p = pinFor(n)
       p.boss = boss
-      boss.pin = p
+      boss.pin = boss.pin or p
       local killed = D.isKilled(boss)
       p.num:SetText(boss.num)
       p.check:SetShown(killed)
@@ -985,8 +1007,6 @@ function D.layout()
       p:ClearAllPoints()
       p:SetPoint("CENTER", art, "TOPLEFT", at[2] * w, -at[3] * h)
       p:Show()
-    else
-      boss.pin = nil
     end
   end
   for i = n + 1, #D.pins do D.pins[i]:Hide() end
@@ -1648,7 +1668,8 @@ function D.card_()
       else
         local killed = not boss.trash and D.isKilled(boss)
         local txt = boss.trash and ("|cff999999" .. boss.name .. "|r")
-          or (killed and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " or "") .. boss.num .. ".  " .. boss.name
+          or (killed and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " or "")
+            .. (boss.num and (boss.num .. ".  ") or "      ") .. boss.name
         if boss == nb then txt = "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t " .. txt end
         local c = killed and 0.55 or 1
         local rw = add(txt, "GameFontHighlight", boss == nb and 1 or c, boss == nb and 0.82 or c, boss == nb and 0.3 or c, 4)
@@ -1767,16 +1788,27 @@ function D.collect(inst)
           -- (a raid's: what its trash drops - no boss, no number, not one to kill)
           list[#list + 1] = { name = "Trash drops", trash = true, loot = b.loot }
         elseif type(b) == "table" and type(b.name) == "string" and not b.trash then
-          num = num + 1
-          list[#list + 1] = { name = b.name, aliases = b.aliases, num = num, at = at(b.name, b.aliases),
-            loot = type(b.loot) == "table" and #b.loot > 0 and b.loot or nil }
+          -- (one of a group - the journal's: under it, no number of its own; the group killed with all of its)
+          local of = type(b.childOf) == "string" and b.childOf or nil
+          if not of then num = num + 1 end
+          list[#list + 1] = { name = b.name, aliases = b.aliases, num = not of and num or nil, sub = of and true or nil,
+            at = at(b.name, b.aliases), loot = type(b.loot) == "table" and #b.loot > 0 and b.loot or nil }
+          for _, g in ipairs(of and list or {}) do
+            if g.name == of and not g.sub then
+              g.kids = g.kids or {}
+              g.kids[#g.kids + 1] = b.name
+            end
+          end
         end
       end
     end
   else
     for _, name in ipairs(ns.MapPlaces.bosses and ns.MapPlaces.bosses[inst[1]] or {}) do
-      num = num + 1
-      list[#list + 1] = { name = name, num = num, at = at(name) }
+      -- (not the game's entry for the whole raid, named as it is)
+      if plainName(name) ~= plainName(inst[2]) then
+        num = num + 1
+        list[#list + 1] = { name = name, num = num, at = at(name) }
+      end
     end
   end
   return list
@@ -1813,8 +1845,9 @@ function D.placed()
 end
 
 -- a point of the world on our floors: { floor, x, y } - the smallest of those it's on (its height, where
--- given, among those at heights), else the nearest, not 60 yards off; nil: none
-function D.onFloors(wx, wy, wz)
+-- given, among those at heights), else the nearest, not 60 yards off; nil: none. want: only the floor of
+-- that name (where the game's maps draw a place on more floors than the one it's on)
+function D.onFloors(wx, wy, wz, want)
   local frames = D.frames
   local best, bd, area
   for _, j in ipairs((D.placed())) do
@@ -1822,6 +1855,7 @@ function D.onFloors(wx, wy, wz)
     local dx, dy = math.max(b[1] - wx, 0, wx - b[3]), math.max(b[2] - wy, 0, wy - b[4])
     local d, ar = dx * dx + dy * dy, (b[3] - b[1]) * (b[4] - b[2])
     if wz and a and a[5] and (wz < a[5] - 20 or wz > a[6] + 20) then d = d + 1e6 end
+    if want and D.floors[j].name ~= want then d = math.huge end
     if not bd or d < bd or (d == bd and ar < area) then best, bd, area = j, d, ar end
   end
   if bd and bd >= 1e6 then bd = bd - 1e6 end   -- (at a height none is at: as though not given)
@@ -1845,6 +1879,25 @@ function D.borrow(m, key)
       for j, fl in ipairs(fid and floors or {}) do
         if type(fl.tiles) == "table" and fl.tiles[1] == fid then same[i] = j end
       end
+    end
+    -- (its own copies of the game's pictures, as Blackrock Spire's: a floor of its whose bosses are where
+    -- ours are on one of our floors, to a hair, is that floor - and only that one)
+    local ours, votes = {}, {}
+    for _, boss in ipairs(D.bosses or {}) do
+      if boss.name and boss.at and floors[boss.at[1]] then ours[plainName(boss.name)] = boss.at end
+    end
+    for _, b in ipairs(type(m.bosses) == "table" and m.bosses or {}) do
+      local i = type(b) == "table" and (tonumber(b.floor) or 1)
+      local at = i and not same[i] and type(b.name) == "string" and ours[plainName(b.name)]
+      if at and tonumber(b.x) and tonumber(b.y) and math.abs(at[2] - b.x) < 0.003 and math.abs(at[3] - b.y) < 0.003 then
+        votes[i] = votes[i] or {}
+        votes[i][at[1]] = true
+      end
+    end
+    for i, v in pairs(votes) do
+      local j, k = nil, 0
+      for f in pairs(v) do j, k = f, k + 1 end
+      if k == 1 then same[i] = j end
     end
   end
   local placed, box, zmid = D.placed()
@@ -1904,17 +1957,92 @@ local BOSS_PLACES = {
     ["Khalith the Dreadspinner"] = { 1229.9, 285.3 },
     ["Well of Sorrow"] = { 998.1, 583.2 },
   },
+  -- Hyjal Summit: where the raids' own minimaps had them, in kills streamed on its first nights (the
+  -- game's minimap shows the same tiles as ours: lined up by what's on them, to some 20 yards). The Wild
+  -- King: in the Rootspire with the other two last ones (no minimap of his fight), its middle
+  [2981] = {
+    ["Bandalar"] = { -5046, 4867 },                -- the Rootspire's platform
+    ["Old Gloomlurker"] = { -4703, 4662 },         -- the Undergrove: the lake by the pit
+    ["Gharalis the Abyssal"] = { -4908, 4409 },    -- under it
+    ["Kathris the Haunted"] = { -5365, 3702 },
+    ["Ancient of Decay"] = { -5046, 4530 },        -- the Verdant Labyrinth
+    ["Time-Lost Battalion"] = { -5057, 4181 },
+    ["Sylvestris Dusksong"] = { -5033, 3871 },
+    ["Anara Chillwind"] = { -5316, 5003 },         -- the Southern Peaks
+    ["Elder Minderel"] = { -5618, 5138 },
+    ["Tracker Stillwind"] = { -5552, 5327 },
+    ["Council of Thorns"] = { -5048, 4976 },       -- the Rootspire, beneath the platform
+    ["Nythus the Dreambound"] = { -5056, 5011 },
+    ["The Wild King"] = { -5066, 5036 },
+  },
+  -- the old ones: where the classic servers' worlds have them (their spawns; a boss called up: where its
+  -- summons puts it), each seen on the game's map of it. A boss at one of some places: those ({ {x, y},
+  -- ... }); a few at the same few: the middle of those. floor: the one it's on, where the game's maps draw
+  -- its place on more. One where another is: a few yards aside
+  [309] = { -- Zul'Gurub
+    ["High Priestess Jeklik"] = { -12291.9, -1380.1 },
+    ["High Priestess Mar'li"] = { -12326.5, -1577.1 },
+    ["Edge of Madness"] = { -11901.3, -1906.5 },       -- the brazier that calls one of the four
+    ["High Priest Thekal"] = { -11700.8, -1998.9 },
+    ["Gahz'ranka"] = { -11685.9, -1781.5 },            -- the pool he's fished up from
+    ["High Priestess Arlokk"] = { -11540.7, -1627.7 }, -- her altar, where the gong calls her
+    ["Jin'do the Hexxer"] = { -11515.8, -1275.5 },
+    ["Hakkar"] = { -11787.4, -1649.3 },
+  },
+  [531] = { ["Twin Emperors"] = { -8946, 1191 } },    -- Ahn'Qiraj: between the two
+  [289] = { -- Scholomance
+    ["Jandice Barov"] = { 268.2, 73.6, 95.9, floor = "Chamber of Summoning" },
+    ["Rattlegore"] = { 137.1, 171.7, 96, floor = "Chamber of Summoning" },    -- the Great Ossuary
+    ["Death Knight Darkreaver"] = { 135.5, 155.2, 92.2, floor = "Chamber of Summoning" },
+    ["Kormok"] = { -21.7, 129.4, 83.9 },               -- Ras Frostwhisper's room
+  },
+  [329] = { -- Stratholme
+    ["Jarien and Sothos"] = { 3423.5, -3070.6, 136.5 },   -- the Crimson Throne
+    ["Black Guard Swordsmith"] = { 3820.7, -3706.2, 143.5 },
+  },
+  [230] = { -- Blackrock Depths
+    ["Theldren"] = { 644.3, -176, -53.7 },             -- the Ring of Law's gate its bosses come out of
+    ["Panzor the Invincible"] = { 1173.8, -187.8, -65.5, floor = "Shadowforge City" },
+  },
+  [429] = { -- Dire Maul
+    ["Isalien"] = { 261.1, -422.2, -120 },             -- Alzzin's
+    ["Lord Hel'nurath"] = { -39, 800, -29.5 },         -- Immol'thar's circle, the Dreadsteed called to it
+  },
+  [90] = { ["Dark Iron Ambassador"] = { -670.9, 686.1, -326.8, floor = "Tinkers' Court" } },   -- Gnomeregan
+  [129] = { ["Ragglesnout"] = { 2364.8, 904.5, 28.8 } },            -- Razorfen Downs
+  [47] = { ["Blind Hunter"] = { 2200.8, 1978.2, 56.7 } },           -- Razorfen Kraul
+  [189] = { -- Scarlet Monastery: the graveyard's three, each at one of the same six (the Forlorn Cloister)
+    ["Azshir the Sleepless"] = { 1796.4, 1345 },
+    ["Fallen Champion"] = { 1796.4, 1360 },
+    ["Ironspine"] = { 1796.4, 1375 },
+  },
+  [209] = { -- Zul'Farrak
+    ["Nekrum Gutchewer"] = { 1882.3, 1176.5, 9 },      -- the pyramid's top, at the end of its fight
+    ["Dustwraith"] = { { 1627.5, 1186.9 }, { 1812.8, 943.1 }, { 1912.2, 1215.9 }, { 1922.3, 1013.3 } },
+  },
+  [109] = { -- Sunken Temple: the six on the ring's balconies, each at one of them
+    ["Altar Bosses"] = { { -406.1, 60.3, -67 }, { -406.2, 131.4, -67 }, { -467.2, 26.3, -67 },
+      { -467.2, 166.6, -67 }, { -526.2, 129.1, -67 }, { -528.6, 60.4, -67 } },
+  },
 }
 D.BOSS_PLACES = BOSS_PLACES
 
--- ways in where the journal has no map of the dungeon (none of its own, then): where a guide's map has
--- them ([instance mapID] = { { name, x, y, side of the label } }), on a floor of ours placed in the world
+-- ways in where the journal has none for the dungeon: where the game or a guide's map has them
+-- ([instance mapID] = { { name, x, y, side of the label } }; yards), on a floor of ours placed in the world
 local WAYS_IN = {
   [3052] = { -- The Barrow Deeps (the same map as its bosses)
     { "Winterspring", 512.2, 697, "left" },
     { "Mount Hyjal", 1206.6, 777.4, "top" },
     { "Blackmaw Hold", 179.2, 164.8, "bottom" },
   },
+  [2981] = { { "Entrance", -5040, 4925, "left" } },   -- Hyjal Summit: the Rootspire's west side, by the guides
+  -- the old raids: the way out the game has at their way in (its area triggers), as their maps draw them
+  [249] = { { "Entrance", 29.2, -22.2, "bottom" } },  -- Onyxia's Lair
+  [409] = { { "Entrance", 1115.2, -463, "right" } },  -- Molten Core
+  [469] = { { "Entrance", -7676.1, -1109.7, "right" } },   -- Blackwing Lair
+  [309] = { { "Entrance", -11917, -1221, "top" } },   -- Zul'Gurub
+  [509] = { { "Entrance", -8419.6, 1504.3, "right" } },    -- Ruins of Ahn'Qiraj
+  [531] = { { "Entrance", -8231.3, 2003.6, "right" } },    -- Ahn'Qiraj Temple
 }
 D.WAYS_IN = WAYS_IN
 
@@ -1925,8 +2053,8 @@ function D.waysIn(id)
   for _, w in ipairs(WAYS_IN[id] or {}) do
     local at = D.onFloors(w[2], w[3])
     if at then
-      D.spotList[#D.spotList + 1] = { kind = "in", label = w[1], side = w[4], tip = "The way in from " .. w[1],
-        floor = at[1], x = at[2], y = at[3] }
+      D.spotList[#D.spotList + 1] = { kind = "in", label = w[1], side = w[4],
+        tip = w[1] == "Entrance" and "The way in" or ("The way in from " .. w[1]), floor = at[1], x = at[2], y = at[3] }
     end
   end
 end
@@ -1944,15 +2072,22 @@ function D.places(id)
         p, m = ours[boss.name], nil
         for _, a in ipairs(type(boss.aliases) == "table" and boss.aliases or {}) do p = p or ours[a] end
       end
-      local at = type(p) == "table" and tonumber(p[1]) and tonumber(p[2]) and D.onFloors(p[1], p[2], tonumber(p[3]))
-      if at then
+      local found, on = {}, {}
+      for _, q in ipairs(type(p) == "table" and type(p[1]) == "table" and p or { p }) do
+        local at = type(q) == "table" and tonumber(q[1]) and tonumber(q[2])
+          and D.onFloors(q[1], q[2], tonumber(q[3]), type(q.floor) == "string" and q.floor or nil)
+        if at then
+          found[#found + 1], on[at[1]] = at, true
+        end
+      end
+      if #found > 0 then
         local list = {}
         for _, a in ipairs(boss.ats or { boss.at }) do
-          if a[1] ~= at[1] then list[#list + 1] = a end
+          if not on[a[1]] then list[#list + 1] = a end
         end
-        list[#list + 1] = at
+        for _, a in ipairs(found) do list[#list + 1] = a end
         boss.ats, boss.mine = list, m
-        if not (boss.at and boss.at[1] ~= at[1]) then boss.at = at end
+        if not (boss.at and not on[boss.at[1]]) then boss.at = found[1] end
       end
     end
   end
@@ -1987,7 +2122,7 @@ function D.markBoss(boss, remove)
   end
   -- (its place again, everyone's)
   D.bosses = D.collect(inst)
-  D.borrow(DJ.map(inst))
+  for _, mk in ipairs(DJ.maps(inst)) do D.borrow(mk[1], mk[2]) end
   D.places(inst[1])
   D.layout()
   D.card_()
@@ -2012,7 +2147,7 @@ function D.open(inst, opts)
   D.levelZ, D.zoomedTo = nil, nil
   D.hereIdx = D.inside and (asked or D.hereFloor(D.floors, inst[1])) or nil
   D.bosses = D.collect(inst)
-  D.borrow(DJ.map(inst))
+  for _, mk in ipairs(DJ.maps(inst)) do D.borrow(mk[1], mk[2]) end
   D.places(inst[1])
   D.waysIn(inst[1])
   D.expanded = {}

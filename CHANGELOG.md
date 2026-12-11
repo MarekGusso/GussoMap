@@ -7,6 +7,12 @@ Each version's section is the changelog of its file on CurseForge.
 - The Barrow Deeps: its five bosses open from the start (Chillhowl, Amethrax, Elder Tangleclaw, Well of Sorrow, Khalith the Dreadspinner) have their skulls on its map, where the fights start – from a raid guide's maps of each fight, lined up with the game's own minimap tiles of the raid. The three behind the prison door aren't known yet. Its three ways in are on the map too: from Winterspring, from Mount Hyjal and from Blackmaw Hold.
 - The Barrow Deeps' map indoors: some of its rooms' tiles were drawn where other rooms are (a second cavern over the Shimmering Cavern, the cavern of ice twice); those are left out, so the map shows the raid as it is.
 - Mark a boss where it is: inside its dungeon or raid, standing by it once you're found, Alt-click the boss in the list – its skull is on the map there from then on (Alt-Shift-click takes your mark away). For the maps that have no places for their bosses, or yours in place of Gusso Map's.
+- Hyjal Summit: all thirteen bosses on its map, where the raids' own minimaps had them in kills streamed on its first nights (The Wild King in the Rootspire's middle), and its way in on the Rootspire's west side.
+- The old raids' ways in on their maps (Onyxia's Lair, Molten Core, Blackwing Lair, Zul'Gurub, both Ahn'Qiraj), where the game's own way out is.
+- Every boss of the old raids on the map: Zul'Gurub's eight that had no place (Jeklik, Mar'li, the Edge of Madness, Thekal, Gahz'ranka, Arlokk, Jin'do, Hakkar) and Ahn'Qiraj's Twin Emperors – where the classic servers have them, each checked on the game's map. Molten Core no longer lists the game's entry for the whole raid as an eleventh boss.
+- The old dungeons' bosses without a place too: Scholomance (Jandice Barov, Rattlegore, Darkreaver, Kormok), Stratholme (Jarien and Sothos, the Black Guard Swordsmith), Blackrock Depths (Theldren, Panzor), Dire Maul (Isalien, Lord Hel'nurath), Gnomeregan, Razorfen Kraul and Downs, the Scarlet Monastery's Graveyard and Zul'Farrak – a summoned boss where it's summoned, a rare at its places.
+- The Sunken Temple's six Atal'ai on the balconies: one row with their loot, the six under it, a skull on each balcony (which one stands where changes each time); done when all six are.
+- Lower Blackrock Spire: its way in and the bosses the journal has on its Upper Spire map; Stratholme: the ways in of both its maps.
 
 ## 2.14.2
 

@@ -2133,6 +2133,82 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
+-- the old ones' bosses the journal has no place for, where the classic servers have them: a raid's (Zul'Gurub's
+-- eight), on the floor named (Panzor: Shadowforge City, its place drawn on both), one at some places (at each),
+-- a group of the journal's (under it, unnumbered, killed with all of its), the game's entry for a whole raid not
+-- a boss; the old raids' ways in; Hyjal Summit's thirteen
+do
+  local function open(id, kind, name, bosses)
+    ForeverDungeonJournal_NS = bosses and { DB = { [name] = { quests = {}, bosses = bosses } } } or nil
+    M.instance, M.instanceKind, M.instanceID = true, kind, id
+    M.best, M.pos = nil, nil
+    f:Hide()
+    M.fire("PLAYER_ENTERING_WORLD")
+    M.now = M.now + 61
+    GussoMap_Toggle()
+  end
+  local function shown()
+    local lines = {}
+    for _, r in ipairs(D.rows) do if r.shown then lines[#lines + 1] = r.text.text end end
+    return table.concat(lines, "\n")
+  end
+  local function bossOf(name)
+    for _, b in ipairs(D.bosses) do if b.name == name then return b end end
+  end
+  local function pinsOf(name)
+    local n = 0
+    for _, p in ipairs(D.pins) do if p.shown and p.boss and p.boss.name == name then n = n + 1 end end
+    return n
+  end
+  local function waysIn()
+    local n = 0
+    for _, s in ipairs(D.spotList) do if s.kind == "in" and s.label == "Entrance" then n = n + 1 end end
+    return n
+  end
+  open(309, "raid")
+  local placed = 0
+  for _, b in ipairs(D.bosses) do if b.at then placed = placed + 1 end end
+  check(#D.bosses == 10 and placed == 10 and bossOf("Edge of Madness").at and waysIn() == 1,
+    "Zul'Gurub: all ten on its map (the eight the journal hasn't where the servers have them); its way in")
+  open(409, "raid")
+  local mc = shown()
+  check(mc:find("10.  Ragnaros", 1, true) and not mc:find("11.", 1, true) and not mc:find("The Molten Core", 1, true)
+    and waysIn() == 1, "Molten Core: its ten, not the game's entry for the whole raid; its way in")
+  local ways = 0
+  for _, id in ipairs({ 249, 469, 509, 531 }) do
+    open(id, "raid")
+    ways = ways + waysIn()
+  end
+  check(ways == 4 and bossOf("Twin Emperors") and bossOf("Twin Emperors").at, "the other old raids' ways in; the Twin Emperors")
+  open(230, "party", "Blackrock Depths", { { name = "Theldren" }, { name = "Panzor the Invincible" } })
+  local pz, th = bossOf("Panzor the Invincible"), bossOf("Theldren")
+  check(pz.at and pz.at[1] == 2 and D.floors[2].name == "Shadowforge City" and th.at and th.at[1] == 1,
+    "a boss on the floor named, where the game's maps draw its place on two")
+  open(209, "party", "Zul'Farrak", { { name = "Dustwraith" } })
+  check(#bossOf("Dustwraith").ats == 4 and pinsOf("Dustwraith") == 4, "one at some places: its skull at each")
+  open(109, "party", "Sunken Temple", { { name = "Atal'alarion" },
+    { name = "Altar Bosses", children = { 5713, 5715 }, loot = { { 10781, "Hakkari Breastplate", "Chest, Mail", 3 } } },
+    { name = "Gasher", childOf = "Altar Bosses", trackerHidden = true }, { name = "Hukku", childOf = "Altar Bosses", trackerHidden = true } })
+  local st, group = shown(), bossOf("Altar Bosses")
+  check(st:find("1.  Atal'alarion", 1, true) and st:find("2.  Altar Bosses", 1, true) and st:find("      Gasher", 1, true)
+    and st:find("      Hukku", 1, true) and not st:find("3.", 1, true) and group.kids and #group.kids == 2
+    and pinsOf("Altar Bosses") == 6 and pinsOf("Gasher") == 0, "a group: its own under it, unnumbered; its six places on the map")
+  D.kill("Gasher")
+  local one = D.isKilled(group)
+  D.kill("Hukku")
+  check(not one and D.isKilled(group), "the group killed with all of its")
+  open(2981, "raid")
+  local hy = 0
+  for _, p in pairs(D.BOSS_PLACES[2981]) do if D.onFloors(p[1], p[2], p[3]) then hy = hy + 1 end end
+  check(hy == 13 and waysIn() == 1, "Hyjal Summit: its thirteen bosses' places on its map; its way in")
+  f:Hide()
+  check(#M.errors == 0, "no errors")
+  ForeverDungeonJournal_NS = nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best, M.pos = 1411, { 0.5, 0.4 }
+  M.fire("PLAYER_ENTERING_WORLD")
+end
+
 -- which way the keys move you (finding you by sight follows it): the turning keys sideways while the right
 -- mouse button turns the camera; running on its own ahead, till the key ahead or back is pressed
 do
