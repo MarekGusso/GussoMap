@@ -17,8 +17,11 @@
 -- the map following you from floor to floor (turned by hand, it stays a while). The floor you're on is
 -- marked also by the game's names for the place you're in (DungeonFrames.lua). Forever's own dungeons:
 -- a map of the game's own minimap tiles where they lie in the dungeon (DungeonTiles.lua), you on it, the
--- rooms above you left out; the journal's pictures of the floors beside it. The wheel zooms (Shift+wheel
--- or the arrows: the floors), a drag moves it; right-click or "< Back" goes back to the world.
+-- rooms above you left out; the journal's pictures of the floors beside it. The journal's way in and
+-- bosses also on our floors that aren't its pictures (D.borrow): the game's maps that are (the same
+-- picture), else where they lie in the world (by the journal's own reckoning of its pictures, turned
+-- round). The wheel zooms (Shift+wheel or the arrows: the floors), a drag moves it; right-click or
+-- "< Back" goes back to the world.
 
 local _, ns = ...
 local Geo, UI, Map, Marks, Hover = ns.Geo, ns.UI, ns.Map, ns.Marks, ns.Hover
@@ -120,11 +123,89 @@ function DJ.map(inst)
   local maps = dj and type(dj.DUNGEON_MAPS) == "table" and dj.DUNGEON_MAPS
   if not maps then return end
   local want, names = wanted(inst)
-  local found, n = nil, 0
+  local found, n, at = nil, 0, nil
   for key, m in pairs(maps) do
-    if type(m) == "table" and isNamed(dj, key, want, names) then found, n = m, n + 1 end
+    if type(m) == "table" and isNamed(dj, key, want, names) then found, n, at = m, n + 1, key end
   end
-  if n == 1 then return found end
+  if n == 1 then return found, at end
+end
+
+-- where the journal puts a point of the world on its picture of a floor (key: the floor's uiMapID, else
+-- "its name|floor"; u, v: 0..1 across, down) - its own reckoning, where it has one; nil where not
+function DJ.onMap(key, x, y, z)
+  local dj = DJ.get()
+  local fn = dj and dj.DungeonPosOnMap
+  if type(fn) ~= "function" then return end
+  local ok, u, v = pcall(fn, key, x, y, z)
+  if ok and type(u) == "number" and type(v) == "number" and u == u and v == v then return u, v end
+end
+
+-- (three equations, three unknowns: A row by row; nil where they've no one answer)
+local function solve3(A, b)
+  local M = {}
+  for i = 1, 3 do M[i] = { A[i * 3 - 2], A[i * 3 - 1], A[i * 3], b[i] } end
+  for c = 1, 3 do
+    local piv = c
+    for r = c + 1, 3 do if math.abs(M[r][c]) > math.abs(M[piv][c]) then piv = r end end
+    if math.abs(M[piv][c]) < 1e-12 then return end
+    M[c], M[piv] = M[piv], M[c]
+    for r = 1, 3 do
+      if r ~= c then
+        local f = M[r][c] / M[c][c]
+        for k = c, 4 do M[r][k] = M[r][k] - f * M[c][k] end
+      end
+    end
+  end
+  return { M[1][4] / M[1][1], M[2][4] / M[2][2], M[3][4] / M[3][3] }
+end
+
+-- the other way: the point of the world at u, v of its picture - its reckoning fitted (affine) over the
+-- box of the world given, turned round, then put right by a few of Newton's steps on it (it bends near
+-- some places). nil: it has none for this picture, or none that close
+function DJ.toWorld(key, u, v, box, z)
+  local pts = {}
+  for i = 0, 2 do
+    for j = 0, 2 do
+      local x = box[1] + (box[3] - box[1]) * (0.15 + 0.35 * i)
+      local y = box[2] + (box[4] - box[2]) * (0.15 + 0.35 * j)
+      local pu, pv = DJ.onMap(key, x, y, z)
+      if pu then pts[#pts + 1] = { x, y, pu, pv } end
+    end
+  end
+  if #pts < 3 then return end
+  local function fit(col)
+    local A, b = { 0, 0, 0, 0, 0, 0, 0, 0, 0 }, { 0, 0, 0 }
+    for _, p in ipairs(pts) do
+      local r = { 1, p[1], p[2] }
+      for a = 1, 3 do
+        b[a] = b[a] + r[a] * p[col]
+        for c = 1, 3 do A[(a - 1) * 3 + c] = A[(a - 1) * 3 + c] + r[a] * r[c] end
+      end
+    end
+    return solve3(A, b)
+  end
+  local cu, cv = fit(3), fit(4)
+  if not (cu and cv) then return end
+  local det = cu[2] * cv[3] - cu[3] * cv[2]
+  if math.abs(det) < 1e-12 then return end
+  local du, dv = u - cu[1], v - cv[1]
+  local x, y = (du * cv[3] - dv * cu[3]) / det, (cu[2] * dv - cv[2] * du) / det
+  for _ = 1, 5 do
+    local pu, pv = DJ.onMap(key, x, y, z)
+    if not pu then return end
+    local eu, ev = u - pu, v - pv
+    if math.abs(eu) + math.abs(ev) < 1e-6 then break end
+    local ux, vx = DJ.onMap(key, x + 1, y, z)
+    local uy, vy = DJ.onMap(key, x, y + 1, z)
+    if not (ux and uy) then break end
+    local a, b, c, d = ux - pu, uy - pu, vx - pv, vy - pv
+    local dt = a * d - b * c
+    if math.abs(dt) < 1e-12 then break end
+    x, y = x + (eu * d - ev * b) / dt, y + (a * ev - c * eu) / dt
+  end
+  local pu, pv = DJ.onMap(key, x, y, z)
+  if not pu or math.abs(pu - u) + math.abs(pv - v) > 0.004 then return end
+  return x, y
 end
 
 -- its text for one of its keys, in the game's language (nil when it hasn't any)
@@ -886,8 +967,11 @@ function D.layout()
   -- the bosses on this floor: killed ones checked and dim, the next one lit
   local n, nb = 0, nextBoss()
   for _, boss in ipairs(D.bosses) do
-    local at = boss.at
-    if at and at[1] == D.floorIdx then
+    local at
+    for _, a in ipairs(boss.ats or { boss.at }) do
+      if a[1] == D.floorIdx then at = a end
+    end
+    if at then
       n = n + 1
       local p = pinFor(n)
       p.boss = boss
@@ -1440,7 +1524,9 @@ end
 
 -- a boss's drops, opened under it in the card (and its floor turned to)
 function D.showLoot(boss)
-  if boss.at and boss.at[1] ~= D.floorIdx then
+  local here = false
+  for _, a in ipairs(boss.ats or { boss.at }) do here = here or a[1] == D.floorIdx end
+  if boss.at and not here then
     D.manualAt = GetTime()
     D.show(boss.at[1])
   end
@@ -1683,6 +1769,98 @@ function D.collect(inst)
   return list
 end
 
+-- the journal's floor's first tile (its own pictures: none): what it shows as one of the game's maps
+local function firstTile(fd)
+  if type(fd.tiles) == "string" and type(GetFileIDFromPath) == "function" then
+    local ok, fid = pcall(GetFileIDFromPath, fd.tiles .. "1")
+    if ok and tonumber(fid) then return tonumber(fid) end
+  end
+  local id = tonumber(fd.uiMapID)
+  if id and C_Map and C_Map.GetMapArtLayerTextures then
+    local files = call(C_Map.GetMapArtLayerTextures, id, 1)
+    if type(files) == "table" and tonumber(plain(files[1])) then return tonumber(plain(files[1])) end
+  end
+end
+
+-- the journal's way in and bosses where our floors aren't its pictures (m: its map of the dungeon, key:
+-- its name for it): on the game's own maps, where its floor is one of them (the same picture: matched by
+-- the first tile); else where they lie in the world - by its own reckoning of where its pictures are in the
+-- world, turned round - on the floor of ours there (the maps of the game's tiles, the game's maps by their
+-- place in the world: the smallest of those it's on). Bosses that have a place of ours keep it
+function D.borrow(m, key)
+  local floors, frames = D.floors, D.frames
+  if not (floors and type(m) == "table" and type(m.floors) == "table") then return end
+  local same = {}
+  if not floors.dj then
+    for i, fd in ipairs(m.floors) do
+      local fid = type(fd) == "table" and firstTile(fd)
+      for j, fl in ipairs(fid and floors or {}) do
+        if type(fl.tiles) == "table" and fl.tiles[1] == fid then same[i] = j end
+      end
+    end
+  end
+  -- (the world: our floors placed in it, their box, their height)
+  local box, z0, z1, placed = { math.huge, math.huge, -math.huge, -math.huge }, nil, nil, {}
+  for j, fl in ipairs(frames and floors or {}) do
+    local b = frames[j]
+    if b and not (floors.dj and not fl.part) then
+      placed[#placed + 1] = j
+      box = { math.min(box[1], b[1]), math.min(box[2], b[2]), math.max(box[3], b[3]), math.max(box[4], b[4]) }
+      local a = fl.part
+      if a and a[5] then z0, z1 = math.min(z0 or a[5], a[5]), math.max(z1 or a[6], a[6]) end
+    end
+  end
+  local zmid = z0 and (z0 + z1) / 2
+  -- (a point of its floor i: where on ours - { floor, x, y }; nil: nowhere)
+  local function place(i, x, y)
+    if same[i] then return { same[i], x, y } end
+    if #placed == 0 then return end
+    local fd = m.floors[i]
+    local k = type(fd) == "table" and tonumber(fd.uiMapID) or (type(key) == "string" and (key .. "|" .. i))
+    if not k then return end
+    local wx, wy = DJ.toWorld(k, x, y, box, nil)
+    if not wx and zmid then wx, wy = DJ.toWorld(k, x, y, box, zmid) end
+    if not wx and type(key) == "string" and #m.floors == 1 then wx, wy = DJ.toWorld(key, x, y, box, nil) end
+    if not wx then return end
+    -- (the floors it's on, the smallest; else the nearest, not far)
+    local best, bd, area
+    for _, j in ipairs(placed) do
+      local b = frames[j]
+      local dx, dy = math.max(b[1] - wx, 0, wx - b[3]), math.max(b[2] - wy, 0, wy - b[4])
+      local d, ar = dx * dx + dy * dy, (b[3] - b[1]) * (b[4] - b[2])
+      if not bd or d < bd or (d == 0 and bd == 0 and ar < area) then best, bd, area = j, d, ar end
+    end
+    if not best or bd > 60 * 60 then return end
+    local u, v = D.toPicture(frames[best], wx, wy)
+    return { best, clamp(u, 0, 1), clamp(v, 0, 1) }
+  end
+  local e = m.entrance
+  if type(e) == "table" and tonumber(e.x) and tonumber(e.y) then
+    local at = place(tonumber(e.floor) or 1, tonumber(e.x), tonumber(e.y))
+    if at then
+      D.spotList[#D.spotList + 1] = { kind = "in", label = "Entrance", side = sideOf(e), tip = "The way in", floor = at[1],
+        x = at[2], y = at[3] }
+    end
+  end
+  local where = DJ.where(m)
+  for _, boss in ipairs(D.bosses) do
+    if boss.name and not (boss.at and floors[boss.at[1]] and not floors.dj) then
+      local p = where[boss.name]
+      for _, a in ipairs(type(boss.aliases) == "table" and boss.aliases or {}) do p = p or where[a] end
+      if not p then
+        local low = plainName(boss.name)
+        for k, v in pairs(where) do if plainName(k) == low then p = v end end
+      end
+      local at = p and place(p[1], p[2], p[3])
+      if at then
+        boss.ats = boss.ats or { boss.at }
+        boss.ats[#boss.ats + 1] = at
+        boss.at = boss.at or at
+      end
+    end
+  end
+end
+
 -- inst: { instance mapID, name, raid, min level, max level } (OpenMapData\Places.lua); opts: floor (the
 -- one to show), inside (the instance you're in: kills, the floor you're on)
 function D.open(inst, opts)
@@ -1692,7 +1870,7 @@ function D.open(inst, opts)
   D.inst = inst
   D.floors = D.floorsFor(inst)
   D.mapDJ = D.floors and D.floors.dj or nil
-  D.spotList = D.mapDJ and DJ.spots(D.mapDJ, D.floors) or nil
+  D.spotList = D.mapDJ and DJ.spots(D.mapDJ, D.floors) or {}
   local asked = opts.floor and D.floors and D.floors[opts.floor] and opts.floor or nil
   D.inside = D.instanceID() == inst[1] and inst[1] or nil
   D.indoors, D.inAt = nil, 0
@@ -1702,6 +1880,7 @@ function D.open(inst, opts)
   D.levelZ, D.zoomedTo = nil, nil
   D.hereIdx = D.inside and (asked or D.hereFloor(D.floors, inst[1])) or nil
   D.bosses = D.collect(inst)
+  D.borrow(DJ.map(inst))
   D.expanded = {}
   -- the floor: the one asked for, the one you're on, a wing's own, the way in's (the journal's), else
   -- the first

@@ -1629,8 +1629,14 @@ DJNS.DUNGEON_MAPS = {
       { floor = 1, to = 7, x = 0.9, y = 0.9 } },
     turnins = { { npc = "Grove Keeper", x = 0.2, y = 0.3 } },
     bosses = { { name = "Grotto Horror", floor = 2, x = 0.25, y = 0.75 }, { name = "Quest Beast", x = 0.6, y = 0.6, npcID = 1, quest = 5 } } },
-  ["Ragefire Chasm"] = { floors = { { texture = "Interface\\AddOns\\ForeverDungeonJournal\\Media\\RagefireMap", texBottom = 683 / 1024 } } },
+  ["Ragefire Chasm"] = { floors = { { uiMapID = 213, tiles = "Interface\\WorldMap\\Ragefire\\Ragefire1_" } },
+    entrance = { floor = 1, x = 0.61051, y = 0.07557, angle = 200 },
+    bosses = { { name = "Oggleflint", x = 0.885213, y = 0.585738 }, { name = "Taragaman the Hungerer", x = 0.435482, y = 0.515846 } } },
 }
+-- (the game's file for a path: Ragefire's first tile, ours)
+function GetFileIDFromPath(path)
+  if path == "Interface\\WorldMap\\Ragefire\\Ragefire1_1" then return ns.MapDungeonMaps[389][1].tiles[1] end
+end
 M.subzone = "Festering Grotto"
 function GetSubZoneText() return M.subzone end
 M.instance, M.instanceKind, M.instanceID = true, "party", 2974
@@ -1692,6 +1698,13 @@ tiles = 0
 for _, t in ipairs(D.tiles) do if t.file and t.shown then tiles = tiles + 1 end end
 check(D.frame:IsShown() and D.floors and not D.floors.dj and tiles == 12 and not D.pic.shown and not D.credit.shown,
   "Ragefire: the game's own map still")
+local rpins, rdoor = {}, nil
+for _, p in ipairs(D.pins) do if p.shown and p.boss then rpins[p.boss.name] = p.points[#p.points] end end
+for _, b in ipairs(spotsOn()) do if b.spot.kind == "in" then rdoor = b.points[#b.points] end end
+local og = rpins["Oggleflint"]
+check(og and near(og[4], 0.885213 * D.art.w) and near(og[5], -0.585738 * D.art.h) and rpins["Taragaman the Hungerer"]
+  and not rpins["Bazzalan"] and rdoor and near(rdoor[4], 0.61051 * D.art.w) and near(rdoor[5], -0.07557 * D.art.h),
+  "on it the journal's bosses (where ours has none) and way in: its floor the same picture")
 D.close()
 -- no journal: no map of it, and where to get one
 local bmInst
@@ -2191,6 +2204,21 @@ do
     end
   end
   M.inside = { low[2], low[3], low[7] + 2 }
+  -- (the journal's own reckoning of where its picture lies in the world: stretched a little, bent a little)
+  ForeverDungeonJournal_NS.DungeonPosOnMap = function(key, x, y, z)
+    if key ~= "Ruins of Lordaeron|1" then return end
+    return 0.1 + 0.8 * (a[4] - y) / (a[4] - a[2]), 0.05 + 0.9 * (a[3] - x) / (a[3] - a[1]) + 0.003 * math.sin(x / 40)
+  end
+  -- (where a point of its picture is on the map of tiles, by that reckoning turned round)
+  local function onTiles(U, V)
+    local x = a[3] - (V - 0.05) / 0.9 * (a[3] - a[1])
+    for _ = 1, 30 do
+      local f0 = 0.05 + 0.9 * (a[3] - x) / (a[3] - a[1]) + 0.003 * math.sin(x / 40) - V
+      local d = -0.9 / (a[3] - a[1]) + 0.003 / 40 * math.cos(x / 40)
+      x = x - f0 / d
+    end
+    return (U - 0.1) / 0.8, (a[3] - x) / (a[3] - a[1])
+  end
   M.stQuest, M.nav = 10, {}
   f:Hide()
   M.fire("PLAYER_ENTERING_WORLD")
@@ -2214,6 +2242,22 @@ do
     if Loc.state == "found" and D.you.shown then break end
   end
   check(Loc.running and Loc.state == "found" and D.you.shown and M.now - t0 < 1.5, ("found on it, in %.2f s"):format(M.now - t0))
+  -- the journal's bosses and way in on the map of tiles too, where they are in the world
+  local pinAt, ok = {}, true
+  for _, p in ipairs(D.pins) do
+    if p.shown and p.boss then pinAt[p.boss.name] = p.points[#p.points] end
+  end
+  for _, b in ipairs({ { "Witherfang", 0.704829, 0.368982 }, { "The Baron", 0.615743, 0.650449 } }) do
+    local u, v = onTiles(b[2], b[3])
+    local pt = pinAt[b[1]]
+    if not (pt and near(pt[4], u * D.art.w, 1) and near(pt[5], -v * D.art.h, 1)) then ok = false end
+  end
+  local door
+  for _, b in ipairs(D.spots) do if b.shown and b.spot.kind == "in" then door = b end end
+  local du, dv = onTiles(0.61236, 0.21436)
+  local dp = door and door.points[#door.points]
+  check(ok and dp and near(dp[4], du * D.art.w, 1) and near(dp[5], -dv * D.art.h, 1) and door.label.text == "Entrance",
+    "the journal's bosses and way in on the map of tiles, where they are in the world")
   M.tick(0.02, 60)
   local u, v = D.toPicture(D.frames[2], M.inside[1], M.inside[2])
   local pt = D.you.points[1]

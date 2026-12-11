@@ -9,7 +9,8 @@ Each version's section is the changelog of its file on CurseForge.
 - Your mark follows you running on its own (autorun), with both mouse buttons, and sideways with the turning keys while the right mouse button turns the camera – it went straight ahead before, and drifted off.
 - Standing still a moment, where you are is checked against all the markers read meanwhile and put right where it had drifted.
 - How quickly the game's marker turns, and the height you were found at in each dungeon, are remembered: the next time, you're found sooner.
-- Forever's own dungeons and raids (where nothing says which continent their entrance is on): the flight masters of both continents are tried in turn, so the ones the game doesn't guide to from there cost only a moment – you're found sooner.
+- Forever's own dungeons and raids (where nothing says which continent their entrance is on): the flight masters of both continents are tried in turn – used both where the game guides to both (as in Ruins of Lordaeron), a continent it doesn't guide to from there left after a moment – so you're found sooner.
+- The dungeon's map: its entrance and its bosses (from DungeonJournal, where it's installed) now also on the game's own maps of the old dungeons where Gusso Map had no places of its own for them (Ragefire Chasm, the Stockade, Scarlet Monastery, Scholomance, …), and on the maps of the game's tiles of Forever's own dungeons – where they are in the world, by the journal's own reckoning of its maps.
 
 ## 2.14.0
 

@@ -73,7 +73,8 @@ local LOG_MAX = 20000    -- lines of the log kept (a few minutes')
 local BACKS = { ["1835"] = 582.09 }
 local TAXI = Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinType.TaxiNode or 2
 
-local K = { f = { s = {}, P = {}, at = 0 }, cands = {}, around = {}, mine = {}, recent = {}, backs = {}, lags = {} }
+local K = { f = { s = {}, P = {}, at = 0 }, cands = {}, around = {}, mine = {}, recent = {}, backs = {}, lags = {}, status = {},
+  contMiss = {} }
 local scr = { at = -10 }   -- (the screen: below)
 local driver = CreateFrame("Frame")
 driver:Hide()
@@ -747,8 +748,16 @@ local function candidates(cont)
   return list, order
 end
 
+-- a continent's flight masters guided to from here: as the dungeon's entrance says (K.cont); else as found
+-- (K.status[c]: "ok", a marker seen for one; "none", several without - both may be guided to, inside
+-- Forever's own dungeons). Not known yet: the other continent's next (K.guess)
+local function contUsable(c)
+  if K.cont then return c == K.cont end
+  return c == nil or K.status[c] ~= "none"
+end
 local function usable(t, now)
-  return not t.bad and (not K.cont or t.c == K.cont) and (K.cont or not K.guess or t.c == K.guess) and t ~= K.cur
+  if t.bad or t == K.cur or not contUsable(t.c) then return false end
+  return K.cont ~= nil or not K.guess or (K.status[0] and K.status[1]) ~= nil or t.c == K.guess
 end
 
 -- the next one: where you're known, one the camera should see (the one seen longest ago), every third
@@ -821,8 +830,8 @@ local function turnTo(t, now)
   K.curAt, K.arrived, K.jumped, K.samples, K.counted, K.gone = now, false, false, 0, false, false
   if not t then return end
   t.tried = now
-  -- (the continent the game guides to from here not known yet: the next one from the other - one of the
-  -- two shows no marker, and so costs a moment at most)
+  -- (which continents the game guides to from here not known yet: the next one from the other - one that
+  -- shows no marker costs a moment at most)
   if not K.cont and t.c then K.guess = 1 - t.c end
   if not pcall(C_SuperTrack.SetSuperTrackedMapPin, TAXI, t.id) then K.holdUntil = now + 1 end
   S.log(fmt("T,%.3f,%d", now - K.t0, t.id))
@@ -835,8 +844,18 @@ end
 -- one the game won't guide to (no marker), twice: dropped, remembered. While no marker at all has been
 -- seen, nothing's remembered (the game may show none here): six in turn without one, said so
 local function missed(t, now)
-  t.miss = (t.miss or 0) + 1
-
+  -- (its continent not known to be guided to from here: the continent's to blame, not the flight master -
+  -- two without a marker, and none seen for any of its, it's left)
+  local blame = not K.cont and t.c ~= nil and K.status[t.c] ~= "ok"
+  if blame then
+    K.contMiss[t.c] = (K.contMiss[t.c] or 0) + 1
+    if K.contMiss[t.c] >= 2 and not K.status[t.c] then
+      K.status[t.c] = "none"
+      S.log(fmt("K,%.3f,%d,0", now - K.t0, t.c))
+    end
+  else
+    t.miss = (t.miss or 0) + 1
+  end
   if not K.anySeen then
     K.silent = (K.silent or 0) + 1
     if K.silent >= 6 and L.state ~= "nomarker" then
@@ -846,12 +865,12 @@ local function missed(t, now)
     if K.silent >= 6 then K.holdUntil = now + 1 end
     return nextOne(now)
   end
-  if t.miss >= 2 then
+  if not blame and (t.miss or 0) >= 2 then
     t.bad = true
     L.h.mark(t.id, false)
   end
   local left = 0
-  for _, c in ipairs(K.cands) do if not c.bad and (not K.cont or c.c == K.cont) then left = left + 1 end end
+  for _, c in ipairs(K.cands) do if not c.bad and contUsable(c.c) then left = left + 1 end end
   if left < 3 then L.state = "none" end
   nextOne(now)
 end
@@ -1109,11 +1128,6 @@ local function step(now)
     K.anySeen = true
     if L.state == "nomarker" then L.state = "finding" end
   end
-  -- (a marker: this flight master guided to - the continent the game guides to, known)
-  if not K.cont and t.c and waited > 0.3 then
-    K.cont = t.c
-    S.log(fmt("K,%.3f,%d", now - K.t0, t.c))
-  end
   local last, last2 = K.last, K.last2
   K.last, K.last2 = { x = x, y = y, cl = cl, at = now }, last
   if not K.arrived then
@@ -1152,6 +1166,11 @@ local function step(now)
     if not arrived then return end
     K.arrived, K.arrivedAt = true, now
     S.log(fmt("A,%.3f,%d,%.3f", now - K.t0, t.id, waited))
+    -- (its marker: its continent guided to from here)
+    if not K.cont and t.c and K.status[t.c] ~= "ok" then
+      K.status[t.c] = "ok"
+      S.log(fmt("K,%.3f,%d,1", now - K.t0, t.c))
+    end
   end
   use(t, x, y, cl, now)
   if not K.found and now >= (K.nextFix or 0) then
@@ -1235,7 +1254,7 @@ function S.start(key, frames, continent, zmid, zspan, hint)
   K.cont = continent
   K.cands, K.around = candidates(continent)
   if #K.around < 3 then return false end
-  K.guess = nil
+  K.guess, K.status, K.contMiss = nil, {}, {}
   local hz, nz = 0, 0
   for k = 1, min(8, #K.cands) do hz, nz = hz + K.cands[k].z, nz + 1 end
   -- (your height: the dungeon's, where it's known; where you were found in it before; else the flight
@@ -1361,7 +1380,8 @@ function S.info()
   for _, r in ipairs(K.recent) do if not r.cl and GetTime() - r.at < 3 then seen = seen + 1 end end
   local text = fmt("by sight: %s, %d believed, %d doubted in a row; markers seen (3 s): %d; flight masters: %d (%s); " ..
     "marker turns in %.2f s; camera: fov %s, zoom %.1f; markers behind it: %s", L.state, K.good or 0, K.doubts or 0, seen,
-    #K.cands, K.cont and ("continent " .. K.cont) or "both continents", K.lag or 0.15, sc.fov and fmt("%.0f", sc.fov) or "?",
+    #K.cands, K.cont and ("continent " .. K.cont) or ((K.status or {})[0] == "none" and "continent 1")
+      or ((K.status or {})[1] == "none" and "continent 0") or "both continents", K.lag or 0.15, sc.fov and fmt("%.0f", sc.fov) or "?",
     K.zoom or -1, fmt("%.1f a radian%s", K.back or 0, K.backLearnt and "" or K.backSure and " (as measured)" or " (not yet learnt)"))
   return { found = K.found, good = K.good or 0, doubts = K.doubts or 0, lag = K.lag or 0, flights = "", text = text,
     x = K.found and s[1] or nil, y = K.found and s[2] or nil, z = K.found and s[3] or nil, yaw = K.found and s[6] or nil,
