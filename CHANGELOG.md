@@ -2,6 +2,10 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.14.2
+
+- Forever's own raids (The Barrow Deeps, Hyjal Summit): what their trash drops (from DungeonJournal) is listed apart from the bosses – no number, and not counted as a boss still to kill.
+
 ## 2.14.1
 
 - Finding where you are inside a dungeon or raid: faster and steadier. The game's marker is read as soon as it turns (the next frame), so each flight master takes a moment less; and its marker off the screen is used too – above or below it, and behind the camera at the bottom edge – so you're found with few flight masters in view, or none.

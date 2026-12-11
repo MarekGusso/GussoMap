@@ -2043,6 +2043,39 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
+-- a raid of Forever's own the places' list hasn't (The Barrow Deeps): inside, its map of tiles; its bosses
+-- and their loot from the journal's raid page, what its trash drops apart (no number, not one to kill)
+do
+  ForeverDungeonJournal_NS = { DB = { ["Barrow Deeps"] = { raidPage = true, quests = {}, bosses = {
+    { name = "Chillhowl", loot = { { 279001, "Frostbitten Band", "Finger", 4 } } }, { name = "Amethrax", loot = {} },
+    { name = "Trash Drops", trash = true, loot = { { 279511, "Rootsilk Cuffs", "Wrist, Cloth", 4 } } } } } } }
+  M.instance, M.instanceKind, M.instanceID = true, "raid", 3052
+  M.best, M.pos = nil, nil
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD")
+  M.now = M.now + 61
+  GussoMap_Toggle()
+  local lines = {}
+  for _, r in ipairs(D.rows) do if r.shown then lines[#lines + 1] = r.text.text end end
+  local joined = table.concat(lines, "\n")
+  check(D.frame:IsShown() and D.inst[1] == 3052 and D.floors and D.floors.tiled == 1 and D.floors[1].part,
+    "The Barrow Deeps: inside, its map of tiles")
+  check(joined:find("1.  Chillhowl", 1, true) and joined:find("2.  Amethrax", 1, true) and joined:find("Trash drops", 1, true)
+    and not joined:find("3.", 1, true), "its bosses from the journal's raid page, numbered; its trash's drops apart")
+  local trash
+  for _, r in ipairs(D.rows) do if r.shown and r.boss and r.boss.trash then trash = r end end
+  trash.scripts.OnClick(trash, "LeftButton")
+  lines = {}
+  for _, r in ipairs(D.rows) do if r.shown then lines[#lines + 1] = r.text.text end end
+  check(table.concat(lines, "\n"):find("Rootsilk Cuffs", 1, true), "a click: what the trash drops")
+  f:Hide()
+  check(#M.errors == 0, "no errors")
+  ForeverDungeonJournal_NS = nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best, M.pos = 1411, { 0.5, 0.4 }
+  M.fire("PLAYER_ENTERING_WORLD")
+end
+
 -- which way the keys move you (finding you by sight follows it): the turning keys sideways while the right
 -- mouse button turns the camera; running on its own ahead, till the key ahead or back is pressed
 do

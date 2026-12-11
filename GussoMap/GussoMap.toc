@@ -2,7 +2,7 @@
 ## Title: Gusso Map
 ## Notes: The world map, seamless, in a window of its own: your quests' areas (on the minimap too), quests from every zone (Questie), dungeons with their maps, flight routes and times, boats, townsfolk, library books, GatherMate2's nodes, guild and friends, your quest list, search. M opens it, L stays Blizzard's map with the quest log. /gmap; settings: the gear in its title bar
 ## Author: Gusso
-## Version: 2.14.1
+## Version: 2.14.2
 ## X-License: MIT
 ## X-Curse-Project-ID: 1834818
 ## IconTexture: Interface\Icons\INV_Misc_Map_01

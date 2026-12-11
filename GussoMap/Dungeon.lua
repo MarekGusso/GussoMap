@@ -913,7 +913,7 @@ end
 local function nextBoss()
   if not D.inside then return end
   for _, b in ipairs(D.bosses) do
-    if not b.header and not D.isKilled(b) then return b end
+    if not b.header and not b.trash and not D.isKilled(b) then return b end
   end
 end
 
@@ -1640,8 +1640,9 @@ function D.card_()
       if boss.header then
         add(boss.header, "GameFontNormal", 1, 0.82, 0, n > 0 and 10 or 0)
       else
-        local killed = D.isKilled(boss)
-        local txt = (killed and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " or "") .. boss.num .. ".  " .. boss.name
+        local killed = not boss.trash and D.isKilled(boss)
+        local txt = boss.trash and ("|cff999999" .. boss.name .. "|r")
+          or (killed and "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t " or "") .. boss.num .. ".  " .. boss.name
         if boss == nb then txt = "|TInterface\\ChatFrame\\ChatFrameExpandArrow:12:12|t " .. txt end
         local c = killed and 0.55 or 1
         local rw = add(txt, "GameFontHighlight", boss == nb and 1 or c, boss == nb and 0.82 or c, boss == nb and 0.3 or c, 4)
@@ -1753,7 +1754,10 @@ function D.collect(inst)
     for _, pg in ipairs(pages) do
       if #pages > 1 then list[#list + 1] = { header = pg.key } end
       for _, b in ipairs(type(pg.page.bosses) == "table" and pg.page.bosses or {}) do
-        if type(b) == "table" and type(b.name) == "string" then
+        if type(b) == "table" and b.trash and type(b.loot) == "table" and #b.loot > 0 then
+          -- (a raid's: what its trash drops - no boss, no number, not one to kill)
+          list[#list + 1] = { name = "Trash drops", trash = true, loot = b.loot }
+        elseif type(b) == "table" and type(b.name) == "string" and not b.trash then
           num = num + 1
           list[#list + 1] = { name = b.name, aliases = b.aliases, num = num, at = at(b.name, b.aliases),
             loot = type(b.loot) == "table" and #b.loot > 0 and b.loot or nil }
