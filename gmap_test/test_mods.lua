@@ -1843,6 +1843,49 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
+-- the game giving no distance at all in a dungeon (Forever 1.60.1, build 71309 on): given up on, said so,
+-- the game's guide given back, the flight masters' marks let go of, not tried again
+do
+  local Loc = ns.Locate
+  M.taxi = ns.TaxiSpots
+  M.navBlocked = true
+  GussoMapDB.taxiBad = { [11] = 1, [12] = 2 }     -- (marks left by it before)
+  M.stQuest, M.tracked = 10, false
+  M.instance, M.instanceKind, M.instanceID = true, "party", 329
+  M.best, M.pos = nil, nil
+  M.inside = { 3500, -3300, 130 }
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD")
+  M.now = M.now + 61
+  GussoMap_Toggle()
+  M.tick(0.02, 3)
+  check(Loc.running and Loc.state == "finding", "no distances: it tries first")
+  for _ = 1, 600 do
+    M.tick(0.02)
+    if Loc.state == "blocked" then break end
+  end
+  check(Loc.state == "blocked" and not Loc.running and Loc.blocked, "nothing from three in turn: given up on")
+  M.tick(0.02, 3)
+  check(D.where.shown and D.where.text.text:find("no longer tells addons where you are", 1, true) and not D.you.shown,
+    "it says why")
+  check(M.stQuest == 10 and M.nav.kind == nil, "your quest guided to again")
+  check(GussoMapDB.taxiBad == nil, "the flight masters' marks let go of")
+  f:Hide()
+  local turns = M.navSwitches
+  M.now = M.now + 30
+  GussoMap_Toggle()
+  M.tick(0.02, 30)
+  check(not Loc.running and M.navSwitches == turns and M.stQuest == 10 and D.where.text.text:find("no longer tells", 1, true),
+    "opened again: not tried again, the game's guide left alone")
+  f:Hide()
+  check(#M.errors == 0, "no errors")
+  Loc.blocked, Loc.state = nil, "off"
+  M.navBlocked, M.inside, M.stQuest = nil, nil, nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD")
+end
+
 -- the dungeon's map zoomed by the wheel (round the cursor), moved by a drag, never off it; Shift+wheel
 -- turns its floors; right-click: back
 do

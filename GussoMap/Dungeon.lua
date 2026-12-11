@@ -1189,6 +1189,7 @@ local WHERE = {
   finding = "|cff999999Finding where you are...|r",
   paused = "|cff999999The game guides you elsewhere: where you are isn't measured|r",
   none = "|cff999999No flight master answers: where you are can't be found here|r",
+  blocked = "|cff999999Forever no longer tells addons where you are in a dungeon (since 1.60.1)|r",
 }
 local function sayWhere(text)
   local w = D.where
@@ -1205,7 +1206,7 @@ function D.locate(now)
   local you, L = D.you, ns.Locate
   if not (you and L and L.running and D.frames and D.inst and L.key == D.inst[1]) then
     if you then you:Hide() end
-    if D.where then sayWhere(nil) end
+    if D.where then sayWhere(L and L.blocked and D.inside and D.frames and WHERE.blocked or nil) end
     return
   end
   local x, y, z, face = L.get(now)

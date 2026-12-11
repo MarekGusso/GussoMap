@@ -52,6 +52,7 @@ local mid = { 0, 0, 0 }      -- the dungeon's middle, the flight masters' height
 local box = { 0, 0, 0, 0 }   -- the dungeon's floors, all of them: x0, y0, x1, y1
 local zKnown, height = false, HEIGHT   -- (the dungeon's height known, and how far from it you may be)
 local onCont                           -- the continent whose flight masters the game guides to here (nil: not known yet)
+local heardAny, silent, markedNow = false, {}, {}   -- (a distance heard yet; those that gave none at all; marked bad now)
 local flights, spare, mine = {}, {}, {}
 local turn, turnedAt, before, last = 0, 0, nil, nil
 local holdUntil, lastHeard, nextSpeed = 0, 0, 0
@@ -283,6 +284,17 @@ local function mark(id, ok)
   if not d then return end
   d.taxiBad = d.taxiBad or {}
   if ok then d.taxiBad[id] = nil else d.taxiBad[id] = (d.taxiBad[id] or 0) + 1 end
+  if not ok then markedNow[id] = true end
+end
+
+-- the game gives no distance at all, to any flight master: since Forever 1.60.1 (build 71309) it gives
+-- none where it keeps where you are from addons - in a dungeon. Given up on till a /reload; the flight
+-- masters aren't to blame (their marks let go of), the game's guide given back
+local function blocked()
+  local d = db()
+  if d then d.taxiBad = nil end
+  L.stop()
+  L.blocked, L.state = true, "blocked"
 end
 
 -- the distances a flight master can be at, from anywhere in the dungeon (at any height near its own)
@@ -389,6 +401,7 @@ end
 -- reading the distances
 ---------------------------------------------------------------------------------------------------
 local function heard(f, now)
+  heardAny = true
   f.miss, lastHeard = 0, now
   if not f.ok then
     f.ok = true
@@ -443,7 +456,16 @@ local function step(now)
     return
   end
   if type(d) ~= "number" or d <= 0 then
-    if waited > ((d == 0) and WAIT_ZERO or WAIT) then missed(f, now) end
+    if waited > ((d == 0) and WAIT_ZERO or WAIT) then
+      -- (nothing at all - not even 0 - from three in turn, none heard before: the game keeps it from us)
+      if d == nil and not heardAny then
+        silent[f.id] = true
+        local n = 0
+        for _ in pairs(silent) do n = n + 1 end
+        if n >= 3 then return blocked() end
+      end
+      missed(f, now)
+    end
     return
   end
   if waited < GAP then return end
@@ -517,6 +539,7 @@ end
 -- key: the dungeon (its mapID); frames: its floors' boxes (DungeonFrames.lua, DungeonTiles.lua), for its
 -- middle; continent of its entrance (0, 1); zmid, zspan: its height, when that's known
 function L.start(key, frames, continent, zmid, zspan)
+  if L.blocked then return false end
   if L.running and L.key == key then return true end
   if L.running then L.stop() end
   if not L.available() or type(frames) ~= "table" then return false end
@@ -527,6 +550,7 @@ function L.start(key, frames, continent, zmid, zspan)
   if n == 0 then return false end
   cx, cy = cx / n, cy / n
   onCont = continent
+  heardAny, silent, markedNow = false, {}, {}
   if continent == nil then
     flights, spare = chooseBoth(cx, cy)
   else

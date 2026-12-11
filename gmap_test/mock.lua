@@ -77,6 +77,7 @@ local function pinDistance(id)
 end
 C_Navigation = {
   GetDistance = function()
+    if M.navBlocked then return end   -- (Forever 1.60.1, build 71309 on: nothing where your position is kept from addons)
     local n = M.nav
     if not n.kind then return 0 end
     if M.secretNav then return setmetatable({}, { __secret = true }) end
