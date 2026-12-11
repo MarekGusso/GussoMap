@@ -519,18 +519,34 @@ end)
 
 -- which way you face: the game's, where it says; else the way you go (turned back by the keys you hold:
 -- backwards, sideways), kept while you stand
-local keys = { f = 0, b = 0, l = 0, r = 0, tl = 0, tr = 0 }
+local keys = { f = 0, b = 0, l = 0, r = 0, tl = 0, tr = 0, auto = 0 }
 for name, set in pairs({ MoveForwardStart = { "f", 1 }, MoveForwardStop = { "f", 0 }, MoveBackwardStart = { "b", 1 },
   MoveBackwardStop = { "b", 0 }, StrafeLeftStart = { "l", 1 }, StrafeLeftStop = { "l", 0 }, StrafeRightStart = { "r", 1 },
   StrafeRightStop = { "r", 0 }, TurnLeftStart = { "tl", 1 }, TurnLeftStop = { "tl", 0 }, TurnRightStart = { "tr", 1 },
-  TurnRightStop = { "tr", 0 } }) do
-  if type(_G[name]) == "function" then hooksecurefunc(name, function() keys[set[1]] = set[2] end) end
+  TurnRightStop = { "tr", 0 }, StartAutoRun = { "auto", 1 }, StopAutoRun = { "auto", 0 } }) do
+  if type(_G[name]) == "function" then
+    hooksecurefunc(name, function()
+      keys[set[1]] = set[2]
+      -- (running on its own stopped by going ahead or back yourself)
+      if set[2] == 1 and (set[1] == "f" or set[1] == "b") then keys.auto = 0 end
+    end)
+  end
+end
+if type(ToggleAutoRun) == "function" then hooksecurefunc("ToggleAutoRun", function() keys.auto = 1 - keys.auto end) end
+
+-- which way the keys (and the mouse) move you: ahead, to the left (each -1, 0, 1). The turning keys
+-- go sideways while the right mouse button turns the camera; both buttons, or running on its own, ahead
+local function way(ml, lb, rb)
+  local ahead, side = keys.f - keys.b, keys.l - keys.r
+  if ml or rb then side = math.max(-1, math.min(1, side + keys.tl - keys.tr)) end
+  if ahead == 0 and ((lb and rb) or keys.auto == 1) then ahead = 1 end
+  return ahead, side
 end
 
 -- (what finding you by sight shares: Sight.lua)
 L.h = { remember = function(set) return remember(set) end, giveBack = function(s, set) return giveBack(s, set) end,
   guide = function(on) return guide(on) end, guided = function(f, set) return guided(f, set) end, mark = function(id, ok) return mark(id, ok) end,
-  keys = keys, db = db }
+  keys = keys, way = way, db = db }
 
 local function facing(vx, vy)
   local f = plain(call(GetPlayerFacing))

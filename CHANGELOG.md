@@ -6,6 +6,7 @@ Each version's section is the changelog of its file on CurseForge.
 
 - Finding where you are inside a dungeon or raid: faster and steadier. The game's marker is read as soon as it turns (the next frame), so each flight master takes a moment less; and its marker off the screen is used too – above or below it, and behind the camera at the bottom edge – so you're found with few flight masters in view, or none.
 - Running and turning the camera no longer loses which way it looks (your mark stopped or wandered off as you went); where it's lost all the same, you're found again from near where you were.
+- Your mark follows you running on its own (autorun), with both mouse buttons, and sideways with the turning keys while the right mouse button turns the camera – it went straight ahead before, and drifted off.
 - Standing still a moment, where you are is checked against all the markers read meanwhile and put right where it had drifted.
 - How quickly the game's marker turns, and the height you were found at in each dungeon, are remembered: the next time, you're found sooner.
 

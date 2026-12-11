@@ -114,7 +114,8 @@ WorldFrame = { GetCenter = function() return 960, 540 end, GetWidth = function()
 function GetCameraZoom() return M.cam.zoom end
 -- (the keys that move you and turn you: hooked by Locate.lua)
 for _, name in ipairs({ "MoveForwardStart", "MoveForwardStop", "MoveBackwardStart", "MoveBackwardStop", "StrafeLeftStart",
-  "StrafeLeftStop", "StrafeRightStart", "StrafeRightStop", "TurnLeftStart", "TurnLeftStop", "TurnRightStart", "TurnRightStop" }) do
+  "StrafeLeftStop", "StrafeRightStart", "StrafeRightStop", "TurnLeftStart", "TurnLeftStop", "TurnRightStart", "TurnRightStop",
+  "ToggleAutoRun", "StartAutoRun", "StopAutoRun" }) do
   _G[name] = function() end
 end
 C_CVar = C_CVar or {}

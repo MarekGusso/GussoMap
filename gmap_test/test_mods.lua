@@ -2030,6 +2030,24 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
+-- which way the keys move you (finding you by sight follows it): the turning keys sideways while the right
+-- mouse button turns the camera; running on its own ahead, till the key ahead or back is pressed
+do
+  local way, keys = ns.Locate.h.way, ns.Locate.h.keys
+  TurnLeftStart()
+  local a1, s1 = way(false, false, false)
+  local a2, s2 = way(true, false, true)
+  TurnLeftStop()
+  check(a1 == 0 and s1 == 0 and a2 == 0 and s2 == 1, "the turning key: turns you; the right mouse button held, sideways")
+  ToggleAutoRun()
+  local a3 = way(false, false, false)
+  MoveBackwardStart()
+  MoveBackwardStop()
+  local a4 = way(false, false, false)
+  local a5 = way(false, true, true)
+  check(a3 == 1 and keys.auto == 0 and a4 == 0 and a5 == 1, "running on its own: ahead, till you go back yourself; both mouse buttons: ahead")
+end
+
 -- by sight, where the game shows no marker either: said so, no flight master marked bad for it; another
 -- addon guiding to a flight master meanwhile: left to it
 do

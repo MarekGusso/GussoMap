@@ -1036,10 +1036,12 @@ local function step(now)
   local spd = plain(call(GetUnitSpeed, "player"))
   -- (the game not saying how fast you go: going while a key moves you, at a run)
   K.spdKnown = type(spd) == "number"
-  if not K.spdKnown then spd = (keys.f + keys.b + keys.l + keys.r > 0) and RUN or 0 end
   local ml = plain(call(IsMouselooking)) == true
   local lb = plain(call(IsMouseButtonDown, "LeftButton")) == true
   local rb = plain(call(IsMouseButtonDown, "RightButton")) == true
+  local ahead, side = L.h.way(ml, lb, rb)
+  K.ahead, K.side = ahead, side
+  if not K.spdKnown then spd = (ahead ~= 0 or side ~= 0) and RUN or 0 end
   K.turning = ml or lb or rb or keys.tl == 1 or keys.tr == 1
   K.moving = spd > 0.05
   if K.turning then K.turnAt = now end
@@ -1052,16 +1054,19 @@ local function step(now)
     local _, pin = call(C_SuperTrack.GetSuperTrackedMapPin)
     pin = plain(pin)
     if pin ~= t.id then st = tostring(st) .. "|" .. tostring(pin) end
-    S.log(fmt("R,%.3f,%d,%s,%s,%s%s%s%s%s%s%s%s,%.1f,%.1f", now - K.t0, t.id, x and fmt("%.1f", x) or "-", x and fmt("%.1f", y) or (y or "?"),
-      cl and "c" or "", tostring(st or ""), ml and "m" or "", lb and "l" or "", rb and "r" or "", (keys.tl == 1 or keys.tr == 1) and "k" or "",
-      K.moving and "s" or "", K.spdKnown and "" or "?", K.zoom or -1, spd))
+    -- (the keys: F B ahead, back; L R sideways; < > the turning ones (sideways too, the right mouse button
+    -- held); A running on its own)
+    S.log(fmt("R,%.3f,%d,%s,%s,%s%s%s%s%s%s%s%s%s%s%s%s%s%s%s,%.1f,%.1f", now - K.t0, t.id, x and fmt("%.1f", x) or "-",
+      x and fmt("%.1f", y) or (y or "?"), cl and "c" or "", tostring(st or ""), ml and "m" or "", lb and "l" or "", rb and "r" or "",
+      (keys.tl == 1 or keys.tr == 1) and "k" or "", K.moving and "s" or "", K.spdKnown and "" or "?", keys.f == 1 and "F" or "",
+      keys.b == 1 and "B" or "", keys.l == 1 and "L" or "", keys.r == 1 and "R" or "", keys.tl == 1 and "<" or "", keys.tr == 1 and ">" or "",
+      keys.auto == 1 and "A" or "", K.zoom or -1, spd))
   end
   if lb then K.leftAt = now end
   if now >= (K.nextSpeed or 0) then
     K.nextSpeed = now + 0.1
     -- (which way you go, where it's the way the camera looks: the keys held, the camera not turned
     -- away from you by the left mouse button a moment ago)
-    local ahead, side = keys.f - keys.b, keys.l - keys.r
     local off = K.moving and (ahead ~= 0 or side ~= 0) and (ml or now - (K.leftAt or 0) > 2) and atan2(side, ahead) or nil
     local list = K.found and { K.f } or K.hyps or {}
     local q = noise()
@@ -1070,6 +1075,8 @@ local function step(now)
       forward(f, now, q)
       if off and not lostWay(f) then
         heading(f, spd, off)
+        -- (the ground's slopes, walls slid along: not quite that way, nor that fast - a few yards in a while)
+        f.P[I(1, 1)], f.P[I(2, 2)] = f.P[I(1, 1)] + 0.02 * spd * spd * dt, f.P[I(2, 2)] + 0.02 * spd * spd * dt
       elseif K.spdKnown then
         speed(f, spd)
       end
@@ -1303,9 +1310,8 @@ end
 local function facing(s)
   local vx, vy = s[4], s[5]
   if sqrt(vx * vx + vy * vy) < 1.5 then return s[6] end
-  local keys = L.h.keys
   local way = atan2(vy, vx)
-  local ahead, side = keys.f - keys.b, keys.l - keys.r
+  local ahead, side = K.ahead or 0, K.side or 0
   if ahead ~= 0 or side ~= 0 then way = way - atan2(side, ahead) end
   return way
 end
