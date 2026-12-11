@@ -8,6 +8,8 @@
 -- screen hidden, both back as the map closes. Guided to something else meanwhile (by you, or another
 -- addon), it stops measuring and leaves that be. The place found is kept a while, for the next opening.
 -- Flight masters the game won't guide to from there are dropped, and remembered.
+-- Since Forever 1.60.1 (build 71309) the game gives no distance inside: then it goes by sight (Sight.lua: where
+-- the navigation's marker stands on the screen), from then on till a /reload.
 --   Locate.start(key, frames, continent, zmid, zspan) -> started (zmid, zspan: the dungeon's height, when
 --   it's known, and how far from it you may be);  Locate.stop();  Locate.get(now) -> x, y, z, facing
 --   (yards: x north, y west; facing as GetPlayerFacing's, nil while it isn't known) | nil (not found);
@@ -293,8 +295,11 @@ end
 local function blocked()
   local d = db()
   if d then d.taxiBad = nil end
+  local ctx = L.ctx
   L.stop()
   L.blocked, L.state = true, "blocked"
+  -- (where the marker stands on the screen it still says: by sight, from here on)
+  if ctx and ns.Sight then ns.Sight.start(unpack(ctx, 1, 5)) end
 end
 
 -- the distances a flight master can be at, from anywhere in the dungeon (at any height near its own)
@@ -348,10 +353,11 @@ end
 
 -- what the game guides to now: ours (the one turned to, or one of ours it hasn't turned from yet), nothing,
 -- or something else (yours, another addon's)
-local function guided(f)
+local function guided(f, set)
+  set = set or mine
   local kind, id = call(C_SuperTrack.GetSuperTrackedMapPin)
   kind, id = plain(kind), plain(id)
-  if kind == TAXI and mine[id] then
+  if kind == TAXI and set[id] then
     local top = plain(call(C_SuperTrack.GetHighestPrioritySuperTrackingType))
     if top == nil or top == MAPPIN then return id == f.id and "ours" or "turning" end
     return "other"
@@ -373,20 +379,22 @@ local function guide(on)
 end
 
 -- what the game guided you to, put aside and back again
-local function remember()
+local function remember(set)
+  set = set or mine
   local T, s = C_SuperTrack, {}
   s.quest = plain(call(T.GetSuperTrackedQuestID))
   s.waypoint = plain(call(T.IsSuperTrackingUserWaypoint)) == true
   local kind, id = call(T.GetSuperTrackedMapPin)
   kind, id = plain(kind), plain(id)
-  if kind and id and not (kind == TAXI and mine[id]) then s.kind, s.id = kind, id end
+  if kind and id and not (kind == TAXI and set[id]) then s.kind, s.id = kind, id end
   return s
 end
 
-local function giveBack(s)
+local function giveBack(s, set)
+  set = set or mine
   local T = C_SuperTrack
   local kind, id = call(T.GetSuperTrackedMapPin)
-  if plain(kind) == TAXI and mine[plain(id)] then call(T.ClearSuperTrackedMapPin) end
+  if plain(kind) == TAXI and set[plain(id)] then call(T.ClearSuperTrackedMapPin) end
   if not s then return end
   if s.kind then
     call(T.SetSuperTrackedMapPin, s.kind, s.id)
@@ -511,12 +519,18 @@ end)
 
 -- which way you face: the game's, where it says; else the way you go (turned back by the keys you hold:
 -- backwards, sideways), kept while you stand
-local keys = { f = 0, b = 0, l = 0, r = 0 }
+local keys = { f = 0, b = 0, l = 0, r = 0, tl = 0, tr = 0 }
 for name, set in pairs({ MoveForwardStart = { "f", 1 }, MoveForwardStop = { "f", 0 }, MoveBackwardStart = { "b", 1 },
   MoveBackwardStop = { "b", 0 }, StrafeLeftStart = { "l", 1 }, StrafeLeftStop = { "l", 0 }, StrafeRightStart = { "r", 1 },
-  StrafeRightStop = { "r", 0 } }) do
+  StrafeRightStop = { "r", 0 }, TurnLeftStart = { "tl", 1 }, TurnLeftStop = { "tl", 0 }, TurnRightStart = { "tr", 1 },
+  TurnRightStop = { "tr", 0 } }) do
   if type(_G[name]) == "function" then hooksecurefunc(name, function() keys[set[1]] = set[2] end) end
 end
+
+-- (what finding you by sight shares: Sight.lua)
+L.h = { remember = function(set) return remember(set) end, giveBack = function(s, set) return giveBack(s, set) end,
+  guide = function(on) return guide(on) end, guided = function(f, set) return guided(f, set) end, mark = function(id, ok) return mark(id, ok) end,
+  keys = keys, db = db }
 
 local function facing(vx, vy)
   local f = plain(call(GetPlayerFacing))
@@ -539,10 +553,12 @@ end
 -- key: the dungeon (its mapID); frames: its floors' boxes (DungeonFrames.lua, DungeonTiles.lua), for its
 -- middle; continent of its entrance (0, 1); zmid, zspan: its height, when that's known
 function L.start(key, frames, continent, zmid, zspan)
-  if L.blocked then return false end
   if L.running and L.key == key then return true end
   if L.running then L.stop() end
+  -- (the game gives no distance inside any more: by sight - Sight.lua)
+  if L.blocked then return ns.Sight ~= nil and ns.Sight.start(key, frames, continent, zmid, zspan) end
   if not L.available() or type(frames) ~= "table" then return false end
+  L.ctx = { key, frames, continent, zmid, zspan }
   local cx, cy, n = 0, 0, 0
   for _, f in ipairs(frames) do
     if f then cx, cy, n = cx + (f[1] + f[3]) / 2, cy + (f[2] + f[4]) / 2, n + 1 end
@@ -595,6 +611,7 @@ function L.start(key, frames, continent, zmid, zspan)
 end
 
 function L.stop()
+  if L.mode == "sight" then return ns.Sight.stop() end
   if not L.running then return end
   driver:Hide()
   if found then L.kept = { key = L.key, x = X[1], y = X[2], z = X[3], at = at } end
@@ -608,6 +625,7 @@ end
 -- where you are now: the filter's place carried on by your speed (half a second at most), eased into
 -- from what was given out last (a big jump at once), and the way you face
 function L.get(now)
+  if L.mode == "sight" then return ns.Sight.get(now) end
   if not (L.running and found) or L.state ~= "found" then return end
   local dt = math.min(math.max(now - at, 0), 0.5)
   local x, y = X[1] + X[4] * dt, X[2] + X[5] * dt
@@ -631,6 +649,7 @@ end
 
 -- how it goes (for /gmap where): the filter's counts, the flight masters
 function L.info()
+  if L.mode == "sight" then return ns.Sight.info() end
   local ids = {}
   for _, f in ipairs(flights) do ids[#ids + 1] = f.id .. (f.ok and "" or "?") .. (f.miss and f.miss > 0 and ("x" .. f.miss) or "") end
   return { found = found, good = good, doubts = doubts, lag = lag, flights = table.concat(ids, " "), yielded = yielded,
@@ -639,6 +658,7 @@ end
 
 -- how sure: the filter's doubt across (yards)
 function L.doubt()
+  if L.mode == "sight" then return ns.Sight.doubt() end
   if not found then return end
   return sqrt(math.max(P[I(1, 1)], P[I(2, 2)]))
 end

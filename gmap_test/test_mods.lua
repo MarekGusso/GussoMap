@@ -355,7 +355,7 @@ for line in io.lines(DIR .. "/GussoMap.toc") do
   line = line:gsub("\r", "")
   if line ~= "" and not line:match("^##") then files[#files + 1] = DIR .. "/" .. line:gsub("\\", "/") end
 end
-check(#files == 21, "the toc lists 21 files (" .. #files .. ")")
+check(#files == 22, "the toc lists 22 files (" .. #files .. ")")
 local ns = M.load(files, "GussoMap")
 check(ns.MapPlaces and ns.MapFlights and ns.MapDungeonMaps and ns.MapMinimap and ns.SEED, "OpenMap's data and the seed load")
 -- (someone who has played with it: the flight masters this character learned)
@@ -1843,10 +1843,13 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
--- the game giving no distance at all in a dungeon (Forever 1.60.1, build 71309 on): given up on, said so,
--- the game's guide given back, the flight masters' marks let go of, not tried again
+-- the game giving no distance at all in a dungeon (Forever 1.60.1, build 71309 on), nor its marker on the
+-- screen: given up on, said so, the game's guide given back, the flight masters' marks let go of, not tried
+-- again
 do
   local Loc = ns.Locate
+  local getFrame = C_Navigation.GetFrame
+  C_Navigation.GetFrame = nil
   M.taxi = ns.TaxiSpots
   M.navBlocked = true
   GussoMapDB.taxiBad = { [11] = 1, [12] = 2 }     -- (marks left by it before)
@@ -1880,6 +1883,191 @@ do
   f:Hide()
   check(#M.errors == 0, "no errors")
   Loc.blocked, Loc.state = nil, "off"
+  C_Navigation.GetFrame = getFrame
+  M.navBlocked, M.inside, M.stQuest = nil, nil, nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD")
+end
+
+-- by sight (Sight.lua): no distance from the game inside, but its marker on the screen - flight masters
+-- guided to in turn, where each one's marker stands read. The camera turned now and then (still between):
+-- found, shown on the map; followed as you run, the camera behind you; the game's guide given back as the
+-- map closes; what it read kept in a log. Outdoors (/gmap navtest), where you're known, the camera's angle
+-- of view learnt
+do
+  local Loc, Sight = ns.Locate, ns.Sight
+  M.taxi = ns.TaxiSpots
+  M.navBlocked, M.navLag = true, 0.1
+  M.stQuest, M.tracked = 10, false
+  M.instance, M.instanceKind, M.instanceID = true, "party", 329
+  M.best, M.pos, M.facing, M.speed = nil, nil, nil, 0
+  M.inside = { 3500, -3300, 130 }
+  M.cam = { yaw = 2.6, pitch = -0.22, zoom = 12 }
+  GussoMapDB.navLog, GussoMapDB.navK, GussoMapDB.navClamp, GussoMapDB.taxiBad = nil, nil, nil, nil
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD")
+  M.now = M.now + 61
+  GussoMap_Toggle()
+  -- (the camera turned 1.4 s by the right mouse button, then still 1.6 s, and again)
+  local t0 = M.now
+  local function steps(dt)
+    local t = (M.now - t0) % 3
+    M.mouselook = t < 1.4
+    M.buttons = { RightButton = M.mouselook }
+    if M.mouselook then M.cam.yaw = M.cam.yaw + 0.8 * dt end
+  end
+  local foundAt
+  for _ = 1, 1500 do
+    steps(0.02)
+    M.tick(0.02)
+    if Loc.state == "found" then foundAt = M.now break end
+  end
+  check(Loc.mode == "sight" and Loc.blocked and Loc.running, "no distance from the game: by sight")
+  check(foundAt and foundAt - t0 < 20, ("found by sight, in %.1f s"):format(foundAt and foundAt - t0 or -1))
+  M.mouselook, M.buttons = false, nil
+  M.tick(0.02, 100)
+  local x, y = Loc.get(M.now)
+  check(x and math.abs(x - 3500) < 4 and math.abs(y + 3300) < 4, ("where you are, to a few yards (%.1f, %.1f)"):format(x or 0, y or 0))
+  check(D.you.shown and D.floorIdx == 1 and not D.where.shown, "your mark on the map, on the floor you're on")
+  check(M.stQuest == nil and M.nav.kind == 2 and M.navAlpha[1] == 0, "the game guides to flight masters meanwhile, its arrow hidden")
+  local said = {}
+  local add = DEFAULT_CHAT_FRAME.AddMessage
+  DEFAULT_CHAT_FRAME.AddMessage = function(_, m) said[#said + 1] = m end
+  SlashCmdList.GUSSOMAP("where")
+  DEFAULT_CHAT_FRAME.AddMessage = add
+  check(table.concat(said, "\n"):find("finding you by sight: found", 1, true), "/gmap where: by sight")
+  local lg = GussoMapDB.navLog
+  local kinds = {}
+  for i = 1, lg.i do kinds[lg[i]:sub(1, 1)] = true end
+  check(lg[1]:find("^S,") and kinds.T and kinds.R and kinds.A and kinds.E, "what it read and found, in its log")
+  -- running north-east, the camera behind you (turned by the keys first)
+  TurnRightStart()
+  for _ = 1, 40 do
+    M.cam.yaw = M.cam.yaw - 1.5 * 0.02
+    M.tick(0.02)
+  end
+  TurnRightStop()
+  local heading = M.cam.yaw
+  MoveForwardStart()
+  M.speed = 7
+  for _ = 1, 250 do
+    M.inside[1], M.inside[2] = M.inside[1] + 7 * 0.02 * math.cos(heading), M.inside[2] + 7 * 0.02 * math.sin(heading)
+    M.tick(0.02)
+  end
+  x, y = Loc.get(M.now)
+  local off = x and math.sqrt((x - M.inside[1]) ^ 2 + (y - M.inside[2]) ^ 2) or -1
+  check(Loc.state == "found" and off >= 0 and off < 6, ("running: followed (%.1f yards off)"):format(off))
+  local rot = D.you.arrow.rotation
+  check(D.you.arrow.shown and rot and math.abs((rot - heading + math.pi) % (2 * math.pi) - math.pi) < 0.3, "the arrow the way you run")
+  MoveForwardStop()
+  M.speed = 0
+  M.tick(0.02, 20)
+  -- closed: the game's guide given back
+  f:Hide()
+  M.tick(0.02, 3)
+  check(not Loc.running and Loc.mode == nil and M.stQuest == 10 and M.nav.kind == nil and M.navAlpha[1] == 0.6,
+    "closed: your quest guided to again, the game's arrow back")
+  -- opened again a moment later: from where you were
+  M.now = M.now + 5
+  GussoMap_Toggle()
+  foundAt = nil
+  t0 = M.now
+  for _ = 1, 1000 do
+    steps(0.02)
+    M.tick(0.02)
+    if Loc.state == "found" then foundAt = M.now break end
+  end
+  check(Loc.mode == "sight" and foundAt and foundAt - t0 < 12, ("opened again: by sight at once, found again in %.1f s"):format(
+    foundAt and foundAt - t0 or -1))
+  M.mouselook, M.buttons = false, nil
+  f:Hide()
+  M.tick(0.02, 3)
+  -- no log kept, when it's not wanted
+  SlashCmdList.GUSSOMAP("navlog")
+  check(GussoMapDB.navLogOff and GussoMapDB.navLog == nil, "/gmap navlog: no log kept")
+  SlashCmdList.GUSSOMAP("navlog")
+  check(not GussoMapDB.navLogOff, "/gmap navlog again: kept")
+  Loc.blocked, Loc.state = nil, "off"
+  M.navBlocked, M.inside, M.stQuest = nil, nil, nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  -- outdoors: /gmap navtest learns the camera's angle of view (here 2% narrower than the setting says)
+  local crossroads = ns.TaxiSpots[25]
+  M.inside = { crossroads[1] + 60, crossroads[2] - 40, crossroads[3] + 1 }
+  M.routeCont, M.camK, M.cam = 1, 1.02, { yaw = 0.4, pitch = -0.2, zoom = 12 }
+  local up = UnitPosition
+  UnitPosition = function() return M.inside[1], M.inside[2], 0, 1 end
+  said = {}
+  DEFAULT_CHAT_FRAME.AddMessage = function(_, m) said[#said + 1] = m end
+  SlashCmdList.GUSSOMAP("navtest")
+  t0 = M.now
+  for _ = 1, 4700 do
+    steps(0.02)
+    M.tick(0.02)
+    if not Loc.running then break end
+  end
+  DEFAULT_CHAT_FRAME.AddMessage = add
+  local k = GussoMapDB.navK and GussoMapDB.navK[90]
+  check(k and math.abs(k - 1.02) < 0.003, ("navtest: the angle of view learnt (x%.4f)"):format(k or -1))
+  local text = table.concat(said, "\n")
+  check(text:find("navtest: running", 1, true) and text:find("yards off", 1, true) and text:find("navtest stopped", 1, true),
+    "navtest: says what to do, how it goes, that it's over")
+  check(not Loc.running and Loc.mode == nil and M.nav.kind == nil, "navtest over: the game's guide let go of")
+  UnitPosition = up
+  M.mouselook, M.buttons, M.routeCont, M.camK, M.inside = false, nil, nil, 1, nil
+  check(#M.errors == 0, "no errors")
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD")
+end
+
+-- by sight, where the game shows no marker either: said so, no flight master marked bad for it; another
+-- addon guiding to a flight master meanwhile: left to it
+do
+  local Loc = ns.Locate
+  M.taxi = ns.TaxiSpots
+  M.navBlocked, M.navLag, M.noMarker = true, 0.1, true
+  M.stQuest, M.tracked = nil, false
+  M.instance, M.instanceKind, M.instanceID = true, "party", 329
+  M.best, M.pos, M.facing, M.speed = nil, nil, nil, 0
+  M.inside = { 3500, -3300, 130 }
+  M.cam = { yaw = 2.6, pitch = -0.22, zoom = 12 }
+  GussoMapDB.taxiBad, Loc.kept = nil, nil
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD")
+  M.now = M.now + 61
+  GussoMap_Toggle()
+  for _ = 1, 600 do
+    M.tick(0.02)
+    if Loc.state == "nomarker" then break end
+  end
+  M.tick(0.02, 3)
+  check(Loc.mode == "sight" and Loc.state == "nomarker" and D.where.shown and D.where.text.text:find("no navigation marker", 1, true),
+    "no marker at all: said so")
+  check(GussoMapDB.taxiBad == nil, "no flight master marked bad for it")
+  M.noMarker = nil
+  for _ = 1, 1500 do
+    M.buttons = { RightButton = (M.now % 3) < 1.4 }
+    M.mouselook = M.buttons.RightButton
+    if M.mouselook then M.cam.yaw = M.cam.yaw + 0.8 * 0.02 end
+    M.tick(0.02)
+    if Loc.state == "found" then break end
+  end
+  M.buttons, M.mouselook = nil, false
+  check(Loc.state == "found", "markers again: found")
+  -- (another addon turns the game's guide to a flight master of ours)
+  local other
+  for id, p in pairs(ns.TaxiSpots) do if p[4] == 0 and id ~= M.nav.id and math.abs(p[1] - 3500) < 9000 then other = id break end end
+  C_SuperTrack.SetSuperTrackedMapPin(2, other)
+  local switches = M.navSwitches
+  M.tick(0.02, 60)
+  check(Loc.state == "paused" and M.nav.id == other and M.navSwitches == switches and M.navAlpha[1] == 0.6,
+    "another addon's flight master guided to: left to it, the game's arrow shown")
+  f:Hide()
+  M.tick(0.02, 3)
+  check(M.nav.id == other, "closed: its guide left as it is")
+  check(#M.errors == 0, "no errors")
+  Loc.blocked, Loc.state = nil, "off"
+  C_SuperTrack.ClearSuperTrackedMapPin()
   M.navBlocked, M.inside, M.stQuest = nil, nil, nil
   M.instance, M.instanceKind, M.instanceID = false, nil, nil
   M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5

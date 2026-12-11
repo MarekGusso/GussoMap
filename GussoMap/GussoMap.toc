@@ -25,6 +25,7 @@ Areas.lua
 Questie.lua
 Places.lua
 Locate.lua
+Sight.lua
 Dungeon.lua
 Quests.lua
 Social.lua

@@ -102,6 +102,49 @@ C_SuperTrack.GetHighestPrioritySuperTrackingType = function()
   if M.tracked then return 1 end
 end
 SuperTrackedFrame = { SetTargetAlphaForState = function(_, state, a) M.navAlpha[state] = a end }
+-- the navigation's marker on the screen (what Sight.lua reads, Forever 1.60.1 on): M.cam = { yaw, pitch (up), zoom }
+-- the camera's, turning round 2 yards above you (M.inside); the screen UIParent's (1920 x 1080, scale 1), its angle
+-- of view top to bottom 0.6 x cameraFov (M.fov) x M.camK; a marker off it pinned to its edge (8 in) as it is, one
+-- behind the camera to the bottom; turned to the map pin guided to M.navLag after it's turned
+M.cam, M.camK, M.fov = { yaw = 0, pitch = -0.25, zoom = 12 }, 1, 90
+WorldFrame = { GetCenter = function() return 960, 540 end, GetWidth = function() return 1920 end,
+  GetHeight = function() return 1080 end, GetEffectiveScale = function() return 1 end }
+function GetCameraZoom() return M.cam.zoom end
+-- (the keys that move you and turn you: hooked by Locate.lua)
+for _, name in ipairs({ "MoveForwardStart", "MoveForwardStop", "MoveBackwardStart", "MoveBackwardStop", "StrafeLeftStart",
+  "StrafeLeftStop", "StrafeRightStart", "StrafeRightStop", "TurnLeftStart", "TurnLeftStop", "TurnRightStart", "TurnRightStop" }) do
+  _G[name] = function() end
+end
+C_CVar = C_CVar or {}
+C_CVar.GetCVar = C_CVar.GetCVar or function(k) if k == "cameraFov" then return tostring(M.fov) end end
+function IsMouselooking() return M.mouselook == true end
+function IsMouseButtonDown(b) return (M.buttons and M.buttons[b]) or false end
+local function markerOf(id)
+  local p = M.inside and M.taxi and id and M.taxi[id]
+  if not p or M.noRoute[id] or (M.routeCont and p[4] ~= M.routeCont) then return end
+  local c, me = M.cam, M.inside
+  local cp, sp, cy, sy = math.cos(c.pitch), math.sin(c.pitch), math.cos(c.yaw), math.sin(c.yaw)
+  local fx, fy, fz = cp * cy, cp * sy, sp
+  local Dx, Dy, Dz = p[1] - (me[1] - c.zoom * fx), p[2] - (me[2] - c.zoom * fy), p[3] - (me[3] + 2 - c.zoom * fz)
+  local X, Y, Z = Dx * sy - Dy * cy, -Dx * sp * cy - Dy * sp * sy + Dz * cp, Dx * fx + Dy * fy + Dz * fz
+  local F = 540 / math.tan(math.rad(M.fov * 0.3)) * M.camK
+  local function pin(v, lo, hi) return math.min(math.max(v, lo), hi) end
+  if Z <= 0.5 then return pin(960 - F * X / math.max(-Z, 1) * 0.2, 8, 1912), 8, true end
+  local x, y = 960 + F * X / Z, 540 + F * Y / Z
+  if x >= 8 and x <= 1912 and y >= 8 and y <= 1072 then return x, y, false end
+  return pin(x, 8, 1912), pin(y, 8, 1072), true
+end
+local function markerNow()
+  local n = M.nav
+  if not n.kind or M.noMarker then return end
+  if n.prev and M.now - n.since < M.navLag then return markerOf(n.prev) end
+  return markerOf(n.id)
+end
+local navFrame = { GetCenter = function() local x, y = markerNow() return x, y end, GetEffectiveScale = function() return 1 end }
+C_Navigation.GetFrame = function() return navFrame end
+C_Navigation.HasValidScreenPosition = function() return markerNow() ~= nil end
+C_Navigation.WasClampedToScreen = function() local _, _, cl = markerNow() return cl == true end
+C_Navigation.GetTargetState = function() return 1 end
 M.bindings = { TOGGLEWORLDMAP = { "M" } }
 function GetBindingKey(cmd) local k = M.bindings[cmd] if k then return unpack(k) end end
 function SetOverrideBinding(owner, prio, key, cmd)

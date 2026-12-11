@@ -2454,6 +2454,12 @@ SlashCmdList.GUSSOMAP = function(msg)
     say("the window is back in the middle of the screen, at its first size")
   elseif msg == "where" then
     if ns.Dungeon and ns.Dungeon.report then ns.Dungeon.report() end
+  elseif msg == "navtest" then
+    if ns.Sight then ns.Sight.test() end
+  elseif msg == "navlog" then
+    DB.navLogOff = not DB.navLogOff or nil
+    if DB.navLogOff then DB.navLog = nil end
+    say(DB.navLogOff and "finding you by sight: no log kept" or "finding you by sight: its log kept (the last few minutes, saved as you /reload)")
   elseif msg == "pins" then
     say(#DB.pins .. " pins. Remove them all: /gmap clearpins")
   elseif msg == "clearpins" then

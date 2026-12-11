@@ -642,6 +642,13 @@ function D.build()
   you.ping:SetTexture("Interface\\minimap\\UI-Minimap-Ping-Expand")
   you.ping:SetPoint("CENTER", you, "CENTER", 0, 0)
   you.ping:Hide()
+  -- (how sure where you are, found by sight: a faint ring that far round you)
+  you.halo = you:CreateTexture(nil, "OVERLAY", nil, 0)
+  you.halo:SetTexture(ns.MEDIA .. "FeatherRound")
+  you.halo:SetVertexColor(1, 0.82, 0.15)
+  you.halo:SetAlpha(0.2)
+  you.halo:SetPoint("CENTER", you, "CENTER", 0, 0)
+  you.halo:Hide()
   D.you = you
   f:SetScript("OnHide", function()
     if ns.Locate then ns.Locate.stop() end
@@ -1189,6 +1196,8 @@ local WHERE = {
   finding = "|cff999999Finding where you are...|r",
   paused = "|cff999999The game guides you elsewhere: where you are isn't measured|r",
   none = "|cff999999No flight master answers: where you are can't be found here|r",
+  looking = "|cff999999Finding where you are... turn the camera round slowly, stopping now and then|r",
+  nomarker = "|cff999999The game shows no navigation marker here: where you are can't be found|r",
   blocked = "|cff999999Forever no longer tells addons where you are in a dungeon (since 1.60.1)|r",
 }
 local function sayWhere(text)
@@ -1253,6 +1262,15 @@ function D.locate(now)
   local px, py = clamp(u, 0, 1) * w, clamp(v, 0, 1) * h
   you:ClearAllPoints()
   you:SetPoint("CENTER", D.art, "TOPLEFT", px, -py)
+  local doubt = L.mode == "sight" and L.doubt()
+  if doubt and doubt > 5 then
+    local u2, v2 = D.toPicture(fr, x + doubt, y)
+    local r = math.min(math.abs(v2 - v) * h, 200)
+    you.halo:SetSize(2 * r, 2 * r)
+    you.halo:Show()
+  else
+    you.halo:Hide()
+  end
   -- (zoomed in: the map after you, unless it's been dragged a moment ago)
   if (D.zoom or 1) > 1 and not D.drag and not (D.panAt and now - D.panAt < PAN_AFTER) then
     local aw, ah = D.area:GetWidth() or 0, D.area:GetHeight() or 0
@@ -1296,8 +1314,12 @@ function D.report()
   if floors and floors.dj and not floors.tiled then return say("finding you: not on the journal's map (where it lies, nothing says)") end
   if not (L and L.running) then return say("finding you: off (it runs while the dungeon's map is open)") end
   local i = L.info()
-  say(("finding you: %s, %d believed, %d doubted in a row, turn %.2f s; flight masters: %s"):format(L.state, i.good,
-    i.doubts, i.lag, i.flights))
+  if i.text then
+    say("finding you " .. i.text)
+  else
+    say(("finding you: %s, %d believed, %d doubted in a row, turn %.2f s; flight masters: %s"):format(L.state, i.good,
+      i.doubts, i.lag, i.flights))
+  end
   if i.x then
     say(("you: %.1f, %.1f, %.1f (to %.1f yards); on floor %s%s%s"):format(i.x, i.y, i.z, L.doubt() or -1, tostring(D.youIdx),
       D.levelZ and (", rooms by the height " .. math.floor(D.levelZ + 0.5)) or "",
