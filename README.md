@@ -38,8 +38,8 @@ Gusso Map works on its own. With these it shows more:
 - `/gmap m` – whether M opens this map or Blizzard's
 - `/gmap reset` – the window back in the middle of the screen
 - `/gmap pins`, `/gmap clearpins` – your pins
-- `/gmap navtest` – once, outdoors: learns how wide your camera sees, so you're found in dungeons to a yard or two (stand still, turn the camera round slowly with the right mouse button, stopping now and then, for a minute and a half)
-- `/gmap where` – in a dungeon: how finding you goes; `/gmap navlog` – keep a log of it or not
+- `/gmap navtest` – once, outdoors: learns how wide your camera sees, so you're found in dungeons to a yard or two (stand still, turn the camera round with the right mouse button in small steps, holding it still a second or two after each, for a minute and a half)
+- `/gmap where` – in a dungeon: how finding you goes; `/gmap navlog` – keep a log of it, for when it doesn't find you (off at first)
 
 ## Credits
 

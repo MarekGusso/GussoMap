@@ -12,8 +12,8 @@
 -- A marker off the screen is pinned to its edge: how, the game doesn't say. Learnt once enough have been
 -- seen where you're known to be (along the edge as it is, or along the line from the middle), and used
 -- from then on (remembered).
--- What it reads and finds goes to a log (the saved variables, the last few minutes'), to be looked at
--- when it doesn't find you; /gmap navtest does the same outdoors, where where you are is known.
+-- What it reads and finds can go to a log (the saved variables, the last few minutes': /gmap navlog), to
+-- be looked at when it doesn't find you; /gmap navtest logs it outdoors, where where you are is known.
 --   Sight.start(key, frames, continent, zmid, zspan) -> started;  Sight.stop();  Sight.get(now) -> x, y, z,
 --   facing | nil;  Sight.info() -> { ... text };  Sight.doubt() -> yards;  Sight.test() (on / off)
 -- The state's Locate's (ns.Locate): running, key, state ("finding", "found", "paused", "none"), mode "sight"
@@ -551,9 +551,9 @@ end
 ---------------------------------------------------------------------------------------------------
 -- the log: GussoMapDB.navLog, a ring of lines
 ---------------------------------------------------------------------------------------------------
-function S.log(line)
+function S.log(line, always)
   local d = db()
-  if not d or d.navLogOff then return end
+  if not d or not (always or d.navLogOn or K.test) then return end
   local lg = d.navLog
   if type(lg) ~= "table" then
     lg = { i = 0 }
@@ -985,7 +985,7 @@ driver:SetScript("OnUpdate", function()
   local ok, err = pcall(step, now)
   if not ok then
     K.holdUntil = now + 1
-    S.log("!," .. tostring(err))
+    S.log("!," .. tostring(err), true)
     if ns.debug then geterrorhandler()(err) end
   end
 end)
@@ -1039,7 +1039,7 @@ function S.start(key, frames, continent, zmid, zspan, hint)
   if not K.hint and k and k.key == key and now - k.at < KEEP then K.hint = { k.x, k.y, at = k.at } end
   L.kept = nil
   K.t0 = now
-  K.logFrames = not (db() and db().navLogOff)
+  K.logFrames = (db() and db().navLogOn or K.test) and true or false
   scr.at = -10
   local sc = screen(now)
   local nf = call(C_Navigation.GetFrame)

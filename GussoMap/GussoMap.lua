@@ -2457,9 +2457,10 @@ SlashCmdList.GUSSOMAP = function(msg)
   elseif msg == "navtest" then
     if ns.Sight then ns.Sight.test() end
   elseif msg == "navlog" then
-    DB.navLogOff = not DB.navLogOff or nil
-    if DB.navLogOff then DB.navLog = nil end
-    say(DB.navLogOff and "finding you by sight: no log kept" or "finding you by sight: its log kept (the last few minutes, saved as you /reload)")
+    DB.navLogOn = not DB.navLogOn or nil
+    DB.navLogOff = nil
+    if not DB.navLogOn then DB.navLog = nil end
+    say(DB.navLogOn and "finding you by sight: its log kept (the last few minutes, saved as you /reload)" or "finding you by sight: no log kept")
   elseif msg == "pins" then
     say(#DB.pins .. " pins. Remove them all: /gmap clearpins")
   elseif msg == "clearpins" then

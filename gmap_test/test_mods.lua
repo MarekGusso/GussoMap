@@ -1905,6 +1905,8 @@ do
   M.inside = { 3500, -3300, 130 }
   M.cam = { yaw = 2.6, pitch = -0.22, zoom = 12 }
   GussoMapDB.navLog, GussoMapDB.navK, GussoMapDB.navClamp, GussoMapDB.taxiBad = nil, nil, nil, nil
+  SlashCmdList.GUSSOMAP("navlog")
+  check(GussoMapDB.navLogOn, "/gmap navlog: its log kept")
   f:Hide()
   M.fire("PLAYER_ENTERING_WORLD")
   M.now = M.now + 61
@@ -1983,11 +1985,14 @@ do
   M.mouselook, M.buttons = false, nil
   f:Hide()
   M.tick(0.02, 3)
-  -- no log kept, when it's not wanted
+  -- no log kept, when it's not wanted (as at first)
   SlashCmdList.GUSSOMAP("navlog")
-  check(GussoMapDB.navLogOff and GussoMapDB.navLog == nil, "/gmap navlog: no log kept")
-  SlashCmdList.GUSSOMAP("navlog")
-  check(not GussoMapDB.navLogOff, "/gmap navlog again: kept")
+  check(not GussoMapDB.navLogOn and GussoMapDB.navLog == nil, "/gmap navlog again: no log kept")
+  GussoMap_Toggle()
+  M.tick(0.02, 30)
+  f:Hide()
+  M.tick(0.02, 3)
+  check(GussoMapDB.navLog == nil, "none written, by sight")
   Loc.blocked, Loc.state = nil, "off"
   M.navBlocked, M.inside, M.stQuest = nil, nil, nil
   M.instance, M.instanceKind, M.instanceID = false, nil, nil
