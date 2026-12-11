@@ -5,8 +5,8 @@ placed where they lie in the dungeon's world, for your arrow on them (Dungeon.lu
   dungeon_tiles.py <files dir> <wmominimaptexture.csv> <map.csv> <out.lua>
   dungeon_tiles.py --need <stage> <files dir> <wmominimaptexture.csv> <map.csv>
       the FileDataIDs to extract (casc_local.py extract ... @list) before the next stage:
-      wdt, obj0, wmo, tiles (tiles: their first 32 bytes are enough, --head 32), terrain (whole: where
-      they show nothing is left out, with Pillow and numpy)
+      wdt, obj0, wmo, tiles (tiles: their first 32 bytes are enough, --head 32; those of the maps in
+      CHECKED whole), terrain (whole: where they show nothing is left out, with Pillow and numpy)
 
 <files dir> holds the game's files by FileDataID (casc_local.py extract, from the game's own install);
 the two tables are the game's (public exports: github.com/Vladinator/wow-dbc-archive, wow_forever).
@@ -18,7 +18,8 @@ What's taken from where:
 - the WMO's root: its ID (MOHD) and its groups' boxes (MOGI);
 - WMOMinimapTexture.db2: each group's minimap tiles (block x, y); their pictures' sizes from the tiles.
   An outdoor group's (MOGI flag 0x8, not 0x2000) only where the terrain's tiles show nothing (elsewhere
-  they show it already).
+  they show it already). The maps in CHECKED: a group only where its pictures agree with the terrain's
+  under them, or lies mostly beyond them (some of their groups' tiles are drawn where other rooms are).
 - the terrain's minimap tiles, by their 16 x 16 chunks: where they show nothing (the minimap's flat grey
   or black, flat chunks joined to it, and the edges mostly of its colours) left out - whole tiles, or
   the rectangles of a tile that show something (cells(), rects()).
@@ -251,6 +252,92 @@ def apply(m, v):
     return tuple(sum(m[i][k] * v[k] for k in range(3)) for i in range(3))
 
 
+# Maps whose rooms' tiles are in part not where their rooms are (groups of them drawn where other rooms
+# are: the game's own minimap, and its terrain's tiles, show something else there): a group of rooms there
+# is kept where it agrees with the terrain's tiles under it, or lies mostly where they show nothing (a way
+# on beyond them); the others are left out. Their tiles are needed whole (not only their first 32 bytes).
+CHECKED = {3052}         # The Barrow Deeps
+LIKE, DIFF, BEYOND = 0.55, 50, 0.3   # kept: correlated this well, differing this little (0..255); or
+#                                      this little of it over the terrain's something
+
+
+def agreeing(files, terrain, wtiles, group_of):
+    """The tiles of the groups of rooms that agree with the terrain's tiles under them (agrees()), and
+    how many groups were kept and left out."""
+    groups = defaultdict(list)
+    for i, key in enumerate(group_of):
+        groups[key].append(i)
+    keep, kept, out = set(), 0, 0
+    for key, idx in groups.items():
+        ok = agrees(files, terrain, [wtiles[i] for i in idx])
+        if ok:
+            keep.update(idx)
+            kept += 1
+        else:
+            out += 1
+    return [t for i, t in enumerate(wtiles) if i in keep], (kept, out)
+
+
+def agrees(files, terrain, tiles):
+    """Whether a group of rooms' tiles agree with the terrain's tiles under them, both drawn as the map
+    draws them, a yard a pixel: over the terrain's something (not nothing, nor a part left out) less than
+    BEYOND of the rooms' something, else their brightness correlated LIKE or better and differing DIFF
+    or less on average. A tile not among the files whole: no telling (kept)."""
+    import numpy as np
+    from PIL import Image
+    xs = [t[1] + s * math.hypot(t[3], t[4]) / 2 for t in tiles for s in (-1, 1)]
+    ys = [t[2] + s * math.hypot(t[3], t[4]) / 2 for t in tiles for s in (-1, 1)]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    w, h = int(math.ceil(y1 - y0)) + 1, int(math.ceil(x1 - x0)) + 1
+
+    def picture(fid):
+        p = os.path.join(files, str(fid))
+        if not os.path.exists(p) or os.path.getsize(p) <= 64:
+            return None
+        try:
+            return Image.open(p).convert('RGBA')
+        except Exception:
+            return None
+
+    rooms = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    for tf, x, y, sw, sh, ang, _, _, _ in tiles:
+        im = picture(tf)
+        if im is None:
+            return True
+        im = im.resize((max(1, int(round(sw))), max(1, int(round(sh))))).rotate(ang, expand=True, resample=Image.BILINEAR)
+        rooms.paste(im, (int(round(y1 - y - im.width / 2)), int(round(x1 - x - im.height / 2))), im)
+    ground = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+    side = int(round(ADT))
+    for tf, x, y, mask in terrain:
+        if x - ADT > x1 or x < x0 or y - ADT > y1 or y < y0:
+            continue
+        im = picture(tf)
+        if im is None:
+            return True
+        im = im.resize((side, side))
+        if mask is not None:
+            m16 = Image.new('L', (16, 16), 0)
+            m16.putdata([255 if v else 0 for v in mask])
+            im.putalpha(m16.resize((side, side), Image.NEAREST))
+        ground.paste(im, (int(round(y1 - y)), int(round(x1 - x))), im)
+    r, g = np.asarray(rooms).astype(np.float32), np.asarray(ground).astype(np.float32)
+
+    def something(a):
+        rgb = a[..., :3]
+        mx, mn, av = rgb.max(axis=2), rgb.min(axis=2), rgb.mean(axis=2)
+        return (a[..., 3] > 200) & ~(((mx - mn <= 12) & (av >= 90) & (av <= 140)) | (mx <= 16))
+
+    sr, sg = something(r), something(g)
+    both = sr & sg
+    if not sr.any() or both.sum() < BEYOND * sr.sum():
+        return True
+    a, b = r[..., :3][both].mean(axis=1), g[..., :3][both].mean(axis=1)
+    a, b = a - a.mean(), b - b.mean()
+    like = float((a * b).sum() / math.sqrt(float((a * a).sum() * (b * b).sum()) + 1e-9))
+    diff = float(np.abs(r[..., :3][both] - g[..., :3][both]).mean())
+    return like >= LIKE and diff <= DIFF
+
+
 def build(files, mmt_csv, map_csv, need=None):
     maps = dungeons(map_csv)
     tiles_of = defaultdict(list)
@@ -308,8 +395,8 @@ def build(files, mmt_csv, map_csv, need=None):
             c = min(15, max(0, int(((T - y) - tx * ADT) // CH)))
             return mask[r * 16 + c] == 2
 
-        wtiles, boxes, outdoor = [], [], [0, 0]
-        for p in places.values():
+        wtiles, boxes, outdoor, group_of = [], [], [0, 0], []
+        for uid, p in places.items():
             W = (T - p['pos'][2], T - p['pos'][0], p['pos'][1])
             e = p['ext']
             boxes.append((T - e[5], T - e[3], T - e[2], T - e[0]))   # (x0, y0, x1, y1) of what's placed
@@ -338,9 +425,14 @@ def build(files, mmt_csv, map_csv, need=None):
                     outdoor[1] += 1
                 zs = [W[2] + sc * apply(m, (x, y, z))[2] for x in (bb[0], bb[3]) for y in (bb[1], bb[4]) for z in (bb[2], bb[5])]
                 wtiles.append((tf, W[0] + sc * c[0], W[1] + sc * c[1], lw * sc, lh * sc, ang, min(zs), max(zs), bb[6]))
+                group_of.append((uid, g))
+        checked = None
+        if mid in CHECKED and wtiles:
+            wtiles, checked = agreeing(files, terrain, wtiles, group_of)
         if not (wtiles or terrain):
             continue
         out[mid] = {'name': name, 'raid': raid, 'terrain': terrain, 'wmo': sorted(wtiles, key=lambda t: (t[6], t[0])),
+                    'checked': checked,
                     'placed': boxes, 'outdoor': outdoor, 'void': void}
     return sorted(wanted) if need else out
 
@@ -529,7 +621,8 @@ def main(argv):
     for mid, m in sorted(maps.items()):
         print(mid, m['name'], len(m['terrain']), 'terrain (%d in part),' % sum(1 for t in m['terrain'] if t[3] and not all(t[3])),
               len(m['wmo']), 'tiles (outdoor: %d left out, %d kept),' % tuple(m['outdoor']),
-              len(areas(m)), 'part(s)', file=sys.stderr)
+              len(areas(m)), 'part(s)' + (', rooms checked: %d groups kept, %d left out' % m['checked'] if m.get('checked') else ''),
+              file=sys.stderr)
     return 0
 
 

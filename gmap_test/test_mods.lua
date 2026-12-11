@@ -2078,6 +2078,25 @@ do
   local function pinOf(name)
     for _, p in ipairs(D.pins) do if p.shown and p.boss and p.boss.name == name then return p.points[#p.points] end end
   end
+  -- the five open from the start where a guide's map has them (Gusso Map's own places), the three behind
+  -- the prison door not; its three ways in, named
+  local real = D.BOSS_PLACES[3052]
+  local pa0, pc0 = pinOf("Amethrax"), pinOf("Chillhowl")
+  local ua0, va0 = D.toPicture(fr, real["Amethrax"][1], real["Amethrax"][2])
+  local uc0, vc0 = D.toPicture(fr, real["Chillhowl"][1], real["Chillhowl"][2])
+  local five = 0
+  for _, name in ipairs({ "Chillhowl", "Amethrax", "Elder Tangleclaw", "Khalith the Dreadspinner", "Well of Sorrow" }) do
+    local p = real[name]
+    local at = p and D.onFloors(p[1], p[2])
+    if at and at[1] == 1 and at[2] > 0.05 and at[2] < 0.95 and at[3] > 0.05 and at[3] < 0.95 then five = five + 1 end
+  end
+  check(five == 5 and not real["Sonya Darkhallow"] and not real["Ravus and Darlissa"] and not real["Del'lynar Songwood"]
+    and pa0 and near(pa0[4], ua0 * D.art.w, 1) and near(pa0[5], -va0 * D.art.h, 1) and pc0 and near(pc0[4], uc0 * D.art.w, 1)
+    and near(pc0[5], -vc0 * D.art.h, 1), "its five open bosses on its map, where a guide's map has them (the prison's three not)")
+  local ways, drawn = {}, {}
+  for _, s in ipairs(D.spotList) do if s.kind == "in" and s.floor == 1 then ways[#ways + 1] = s.label end end
+  for _, b in ipairs(D.spots) do if b.shown and b.label.text ~= "" then drawn[#drawn + 1] = b.label.text end end
+  check(table.concat(ways, ",") == "Winterspring,Mount Hyjal,Blackmaw Hold" and #drawn == 3, "its three ways in on its map, named")
   Loc.get, Loc.doubt = function() return 700.04, 12.3, 400 end, function() return 30 end
   M.alt = true
   rowOf("Chillhowl").scripts.OnClick(rowOf("Chillhowl"), "LeftButton")
@@ -2105,7 +2124,7 @@ do
   local pc3 = pinOf("Chillhowl")
   check(not GussoMapDB.bossMarks["3052"]["Chillhowl"] and pc3 and near(pc3[4], uc * D.art.w, 1), "Alt-Shift-click: your mark taken away")
   Loc.get, Loc.doubt = get, doubt
-  D.BOSS_PLACES[3052], GussoMapDB.bossMarks = nil, nil
+  D.BOSS_PLACES[3052], GussoMapDB.bossMarks = real, nil
   f:Hide()
   check(#M.errors == 0, "no errors")
   ForeverDungeonJournal_NS = nil

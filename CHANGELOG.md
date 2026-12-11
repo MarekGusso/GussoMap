@@ -4,7 +4,9 @@ Each version's section is the changelog of its file on CurseForge.
 
 ## 2.15.0
 
-- Mark a boss where it is: inside its dungeon or raid, standing by it once you're found, Alt-click the boss in the list – its skull is on the map there from then on (Alt-Shift-click takes your mark away). For the maps that have no places for their bosses, as The Barrow Deeps'.
+- The Barrow Deeps: its five bosses open from the start (Chillhowl, Amethrax, Elder Tangleclaw, Well of Sorrow, Khalith the Dreadspinner) have their skulls on its map, where the fights start – from a raid guide's maps of each fight, lined up with the game's own minimap tiles of the raid. The three behind the prison door aren't known yet. Its three ways in are on the map too: from Winterspring, from Mount Hyjal and from Blackmaw Hold.
+- The Barrow Deeps' map indoors: some of its rooms' tiles were drawn where other rooms are (a second cavern over the Shimmering Cavern, the cavern of ice twice); those are left out, so the map shows the raid as it is.
+- Mark a boss where it is: inside its dungeon or raid, standing by it once you're found, Alt-click the boss in the list – its skull is on the map there from then on (Alt-Shift-click takes your mark away). For the maps that have no places for their bosses, or yours in place of Gusso Map's.
 
 ## 2.14.2
 

@@ -1888,13 +1888,48 @@ function D.borrow(m, key)
   end
 end
 
--- bosses' places in the world, where none of the maps of the dungeon has them: Gusso Map's own, measured
--- standing by them ([instance mapID] = { [boss] = { x, y, z } }), and yours, marked the same way (Alt-click
--- a boss inside, standing by it, found: GussoMapDB.bossMarks) - yours first. On a floor of ours placed in
--- the world, in place of anything else there
+-- bosses' places in the world, where none of the maps of the dungeon has them: Gusso Map's own
+-- ([instance mapID] = { [boss] = { x, y, z } }; z nil: not known), and yours, marked standing by them
+-- (Alt-click a boss inside, standing by it, found: GussoMapDB.bossMarks) - yours first. On a floor of
+-- ours placed in the world, in place of anything else there
 local BOSS_PLACES = {
+  -- The Barrow Deeps: the five open from the start, where a raid guide's maps of each fight have them
+  -- (Skook's, Dec 2026: its map is the game's own minimap tiles of the raid, lined up with ours to a yard
+  -- or two; a boss where the fight starts, to some 10 yards). The three behind the prison door: not
+  -- known yet
+  [3052] = {
+    ["Chillhowl"] = { 838.4, 265 },
+    ["Amethrax"] = { 776.2, -44.1 },
+    ["Elder Tangleclaw"] = { 408, -28.3 },
+    ["Khalith the Dreadspinner"] = { 1229.9, 285.3 },
+    ["Well of Sorrow"] = { 998.1, 583.2 },
+  },
 }
 D.BOSS_PLACES = BOSS_PLACES
+
+-- ways in where the journal has no map of the dungeon (none of its own, then): where a guide's map has
+-- them ([instance mapID] = { { name, x, y, side of the label } }), on a floor of ours placed in the world
+local WAYS_IN = {
+  [3052] = { -- The Barrow Deeps (the same map as its bosses)
+    { "Winterspring", 512.2, 697, "left" },
+    { "Mount Hyjal", 1206.6, 777.4, "top" },
+    { "Blackmaw Hold", 179.2, 164.8, "bottom" },
+  },
+}
+D.WAYS_IN = WAYS_IN
+
+function D.waysIn(id)
+  for _, s in ipairs(D.spotList or {}) do
+    if s.kind == "in" then return end
+  end
+  for _, w in ipairs(WAYS_IN[id] or {}) do
+    local at = D.onFloors(w[2], w[3])
+    if at then
+      D.spotList[#D.spotList + 1] = { kind = "in", label = w[1], side = w[4], tip = "The way in from " .. w[1],
+        floor = at[1], x = at[2], y = at[3] }
+    end
+  end
+end
 
 function D.places(id)
   local db = ns.db()
@@ -1979,6 +2014,7 @@ function D.open(inst, opts)
   D.bosses = D.collect(inst)
   D.borrow(DJ.map(inst))
   D.places(inst[1])
+  D.waysIn(inst[1])
   D.expanded = {}
   -- the floor: the one asked for, the one you're on, a wing's own, the way in's (the journal's), else
   -- the first
