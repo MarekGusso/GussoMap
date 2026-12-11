@@ -2,6 +2,13 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.14.1
+
+- Finding where you are inside a dungeon or raid: faster and steadier. The game's marker is read as soon as it turns (the next frame), so each flight master takes a moment less; and its marker off the screen is used too – above or below it, and behind the camera at the bottom edge – so you're found with few flight masters in view, or none.
+- Running and turning the camera no longer loses which way it looks (your mark stopped or wandered off as you went); where it's lost all the same, you're found again from near where you were.
+- Standing still a moment, where you are is checked against all the markers read meanwhile and put right where it had drifted.
+- How quickly the game's marker turns, and the height you were found at in each dungeon, are remembered: the next time, you're found sooner.
+
 ## 2.14.0
 
 - Where you are inside a dungeon or raid: your arrow on its map, on the floor you're on, followed as you go – the map turns to the floor you're on (one you turn to by hand stays a while; a click on "You: …" brings you back). WoW Forever tells addons nothing of where you are inside (since 1.60.1 not even how far its navigation's target is), so while the map is open the game's navigation is turned to flight masters in turn and where its marker stands on the screen is read: the way to each flight master as the camera sees it. Where you are and the way the camera looks are found from those together; turn the camera round slowly, stopping now and then, and you're found in a few seconds. A faint ring round your mark shows how sure it is; unsure, it isn't shown. What the game guided you to is put aside meanwhile and its arrow on the screen hidden, both back as the map closes; guided elsewhere meanwhile (by you or another addon), it's left to that. A setting.

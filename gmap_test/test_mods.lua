@@ -1898,7 +1898,7 @@ end
 do
   local Loc, Sight = ns.Locate, ns.Sight
   M.taxi = ns.TaxiSpots
-  M.navBlocked, M.navLag = true, 0.1
+  M.navBlocked, M.navLag = true, 0.015   -- (the marker turned the next frame, as in the game)
   M.stQuest, M.tracked = 10, false
   M.instance, M.instanceKind, M.instanceID = true, "party", 329
   M.best, M.pos, M.facing, M.speed = nil, nil, nil, 0
@@ -1970,6 +1970,11 @@ do
   M.tick(0.02, 3)
   check(not Loc.running and Loc.mode == nil and M.stQuest == 10 and M.nav.kind == nil and M.navAlpha[1] == 0.6,
     "closed: your quest guided to again, the game's arrow back")
+  local lags = GussoMapDB.navLags
+  check(type(lags) == "table" and #lags >= 3 and math.max(unpack(lags)) < 0.03,
+    "how long the marker takes to turn: learnt (a frame), remembered")
+  local z = GussoMapDB.navZ and GussoMapDB.navZ["329"]
+  check(z and math.abs(z - 130) < 3, ("the dungeon's height you were found at, remembered (%.1f)"):format(z or -1))
   -- opened again a moment later: from where you were
   M.now = M.now + 5
   GussoMap_Toggle()
@@ -2036,7 +2041,10 @@ do
   M.best, M.pos, M.facing, M.speed = nil, nil, nil, 0
   M.inside = { 3500, -3300, 130 }
   M.cam = { yaw = 2.6, pitch = -0.22, zoom = 12 }
-  GussoMapDB.taxiBad, Loc.kept = nil, nil
+  -- (the camera's angle of view as the setting says again: navtest's learnt one, 2% narrower, forgotten; the
+  -- marker slower to turn here - 0.1 s - how long it takes learnt afresh)
+  GussoMapDB.taxiBad, Loc.kept, GussoMapDB.navK, GussoMapDB.navLags = nil, nil, nil, nil
+  ns.Sight._t.K.lags = {}
   f:Hide()
   M.fire("PLAYER_ENTERING_WORLD")
   M.now = M.now + 61

@@ -104,8 +104,10 @@ end
 SuperTrackedFrame = { SetTargetAlphaForState = function(_, state, a) M.navAlpha[state] = a end }
 -- the navigation's marker on the screen (what Sight.lua reads, Forever 1.60.1 on): M.cam = { yaw, pitch (up), zoom }
 -- the camera's, turning round 2 yards above you (M.inside); the screen UIParent's (1920 x 1080, scale 1), its angle
--- of view top to bottom 0.6 x cameraFov (M.fov) x M.camK; a marker off it pinned to its edge (8 in) as it is, one
--- behind the camera to the bottom; turned to the map pin guided to M.navLag after it's turned
+-- of view top to bottom 0.6 x cameraFov (M.fov) x M.camK; a marker off it pinned to its edge (8 in) as measured in
+-- the game: above or below the screen along the line from its middle, to a side straight across; behind the camera
+-- to the bottom edge, as far from its middle as the way to it is from straight behind ((W/2 - 3) / (pi/2) a radian);
+-- turned to the map pin guided to M.navLag after it's turned (the game: the next frame)
 M.cam, M.camK, M.fov = { yaw = 0, pitch = -0.25, zoom = 12 }, 1, 90
 WorldFrame = { GetCenter = function() return 960, 540 end, GetWidth = function() return 1920 end,
   GetHeight = function() return 1080 end, GetEffectiveScale = function() return 1 end }
@@ -129,10 +131,18 @@ local function markerOf(id)
   local X, Y, Z = Dx * sy - Dy * cy, -Dx * sp * cy - Dy * sp * sy + Dz * cp, Dx * fx + Dy * fy + Dz * fz
   local F = 540 / math.tan(math.rad(M.fov * 0.3)) * M.camK
   local function pin(v, lo, hi) return math.min(math.max(v, lo), hi) end
-  if Z <= 0.5 then return pin(960 - F * X / math.max(-Z, 1) * 0.2, 8, 1912), 8, true end
-  local x, y = 960 + F * X / Z, 540 + F * Y / Z
-  if x >= 8 and x <= 1912 and y >= 8 and y <= 1072 then return x, y, false end
-  return pin(x, 8, 1912), pin(y, 8, 1072), true
+  local hw, hh = 960 - 8, 540 - 8
+  if Z <= 0 then
+    local a = math.atan2(X, Z)
+    return pin(960 + (960 - 3) / (math.pi / 2) * ((a >= 0 and math.pi or -math.pi) - a), 8, 1912), 8, true
+  end
+  local dx, dy = F * X / Z, F * Y / Z
+  if math.abs(dx) <= hw and math.abs(dy) <= hh then return 960 + dx, 540 + dy, false end
+  if math.abs(dy) / hh >= math.abs(dx) / hw then
+    local k = hh / math.abs(dy)
+    return 960 + dx * k, 540 + dy * k, true
+  end
+  return dx > 0 and 1912 or 8, pin(540 + dy, 8, 1072), true
 end
 local function markerNow()
   local n = M.nav
