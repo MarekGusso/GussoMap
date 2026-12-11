@@ -1351,6 +1351,6 @@ function S.test()
     K.test = nil
     return say("navtest: no flight masters to guide to round here")
   end
-  say("navtest: running " .. TEST_FOR .. " s. Stand still, hold the right mouse button and turn round slowly, " ..
-    "twice, tilting the camera up and down a little; then /reload (saves the log)")
+  say("navtest: running " .. TEST_FOR .. " s. Stand still and turn the camera round with the right mouse button in small " ..
+    "steps, holding it still a second or two after each - twice round, tilting it a little up and down too. Then /reload (saves its log)")
 end
