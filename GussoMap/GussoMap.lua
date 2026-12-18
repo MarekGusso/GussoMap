@@ -40,6 +40,7 @@ local MIN_W, MIN_H = 520, 380     -- the window's smallest size
 local TOP, SIDE, BOTTOM = 21, 2, 2 -- the map's inset in the window: title bar, border
 local BG = { 0.075, 0.09, 0.105 } -- past the world's edge
 local PIN_SIZE, PIN_HIT = 28, 13
+local GOSSIP_SIZE, GOSSIP_REACH = 24, 15  -- a guard's directions: the flag's size; you're there within (yards)
 local HINT_OPENS = 6              -- the mouse hint shows the first few times the map opens
 
 local isSecret = issecretvalue or function() return false end
@@ -1138,8 +1139,8 @@ function Marks.at(px, py)
 end
 
 ---------------------------------------------------------------------------------------------------
--- markers over the map (not scaled with it): you, your group, pins, the game's waypoint, and an
--- arrow at the edge toward you or a group member out of view
+-- markers over the map (not scaled with it): you, your group, pins, the game's waypoint, a guard's
+-- directions, and an arrow at the edge toward you, a group member or the directions out of view
 ---------------------------------------------------------------------------------------------------
 Over.dots, Over.edges, Over.pinTex = {}, {}, {}
 
@@ -1175,6 +1176,10 @@ function Over.build()
   wp:SetSize(PIN_SIZE + 2, PIN_SIZE + 2)
   wp:Hide()
   Over.wp = wp
+  local gp = Over.pinLayer:CreateTexture(nil, "OVERLAY", nil, 4)
+  gp:SetSize(GOSSIP_SIZE, GOSSIP_SIZE)
+  gp:Hide()
+  Over.gp = gp
 end
 
 function Over.edge(key, px, py, r, g, b)
@@ -1487,7 +1492,115 @@ function Over.layout()
   if not Over.me or not DB then return end
   Over.layoutUnits()
   Over.layoutPins()
+  Over.layoutGossip()
   if Over.meWorld then Over.player() end
+end
+
+---------------------------------------------------------------------------------------------------
+-- a guard's directions: asked in a town, the game's flag on the place shows here too (an arrow at the
+-- edge when it's out of view), and goes when you get there, when the game takes it away or on a
+-- click. Checked every second while there's one, the map open or not
+---------------------------------------------------------------------------------------------------
+-- the game's flag for the map you're on or one above it: map, x, y, name, icon, id; nothing when none
+function Over.findGossip()
+  local api = C_GossipInfo
+  if not (api and api.GetPoiForUiMapID and api.GetPoiInfo) then return end
+  local m = plain(call(C_Map.GetBestMapForUnit, "player"))
+  for _ = 1, 3 do
+    if not m then return end
+    local id = plain(call(api.GetPoiForUiMapID, m))
+    if id then
+      local info = call(api.GetPoiInfo, m, id)
+      if type(info) ~= "table" then return end
+      local x, y = vecXY(info.position)
+      if not (x and y) then return end
+      return m, x, y, plain(info.name), plain(info.textureIndex), id
+    end
+    local info = Geo.info(m)
+    m = info and plain(info.parentMapID)
+  end
+end
+
+-- yards from you to a map's point; nothing when the map can't tell
+function Over.yardsTo(m, x, y)
+  local px, py = vecXY(call(C_Map.GetPlayerMapPosition, m, "player"))
+  local w, h = call(C_Map.GetMapWorldSize, m)
+  w, h = plain(w), plain(h)
+  if not (px and py and type(w) == "number" and type(h) == "number" and w > 0 and h > 0) then return end
+  return math.sqrt(((px - x) * w) ^ 2 + ((py - y) * h) ^ 2)
+end
+
+function Over.updateGossip()
+  local m, x, y, name, icon, id = Over.findGossip()
+  local g
+  if m then
+    local key = m .. ":" .. tostring(id) .. ":" .. math.floor(x * 2000 + 0.5) .. ":" .. math.floor(y * 2000 + 0.5)
+    local yards = Over.yardsTo(m, x, y)
+    if yards and yards <= GOSSIP_REACH then Over.gossipDone = key end
+    if key ~= Over.gossipDone then
+      local wx, wy = Geo.toWorld(m, x, y)
+      if wx then g = { wx = wx, wy = wy, m = m, x = x, y = y, name = name, icon = icon, key = key } end
+    end
+  end
+  local was = Over.gossip
+  Over.gossip = g
+  if g and not Over.gossipTicker and C_Timer and C_Timer.NewTicker then
+    Over.gossipTicker = C_Timer.NewTicker(1, Over.updateGossip)
+  elseif not g and Over.gossipTicker then
+    Over.gossipTicker:Cancel()
+    Over.gossipTicker = nil
+  end
+  if (was and was.key) ~= (g and g.key) and Over.gp then
+    Over.layoutGossip()
+    if UI.frame and UI.frame:IsShown() and g then sound("UI_MAP_WAYPOINT_CONTROL_CLICK") end
+  end
+end
+
+-- a guard asked anew: the flag shows again, even on a place you'd been sent to before
+function Over.gossipAsked()
+  Over.gossipDone = nil
+  Over.updateGossip()
+end
+
+-- the flag clicked away
+function Over.dismissGossip()
+  local g = Over.gossip
+  if not g then return end
+  Over.gossipDone = g.key
+  Over.updateGossip()
+end
+
+function Over.layoutGossip()
+  local t, g = Over.gp, Over.gossip
+  if not t then return end
+  if not g then
+    t:Hide()
+    Over.edge("gossip")
+    return
+  end
+  if t.gmIcon ~= (g.icon or false) then
+    t.gmIcon = g.icon or false
+    local x1, x2, y1, y2
+    if g.icon and C_Minimap and C_Minimap.GetPOITextureCoords then
+      x1, x2, y1, y2 = call(C_Minimap.GetPOITextureCoords, g.icon)
+    end
+    if type(x1) == "number" and type(x2) == "number" and type(y1) == "number" and type(y2) == "number" then
+      t:SetTexture("Interface\\Minimap\\POIIcons")
+      t:SetTexCoord(x1, x2, y1, y2)
+    else
+      t:SetAtlas("Waypoint-MapPin-Untracked")
+    end
+  end
+  t:SetSize(GOSSIP_SIZE, GOSSIP_SIZE)
+  local px, py = View.toView(g.wx, g.wy)
+  if inside(px, py, 0) then
+    Over.place(t, px, py)
+    t:Show()
+    Over.edge("gossip")
+  else
+    t:Hide()
+    Over.edge("gossip", px, py, 1, 0.35, 0.25)
+  end
 end
 
 function Over.tick(now)
@@ -1723,6 +1836,10 @@ function Hover.tip(kind, data, items)
   elseif kind == "waypoint" then
     tip:AddLine("Waypoint", 1, 0.82, 0)
     tip:AddLine("Click: clear", 0.6, 0.8, 1)
+  elseif kind == "gossip" then
+    tip:AddLine(data.name or "Directions", 1, 0.82, 0)
+    tip:AddLine("Where the guard sent you. Gone once you're there", 1, 1, 1)
+    tip:AddLine("Click: take the flag away", 0.6, 0.8, 1)
   elseif kind == "me" then
     tip:AddLine("You are here", 1, 0.82, 0)
     tip:AddLine("Click: center the map on you", 0.6, 0.8, 1)
@@ -1738,6 +1855,11 @@ function Hover.markerAt(px, py)
   if wp and Over.wp:IsShown() then
     local x, y = View.toView(wp.wx, wp.wy)
     if (x - px) ^ 2 + (y - py) ^ 2 <= PIN_HIT * PIN_HIT then return "waypoint" end
+  end
+  local g = Over.gossip
+  if g and Over.gp:IsShown() then
+    local x, y = View.toView(g.wx, g.wy)
+    if (x - px) ^ 2 + (y - py) ^ 2 <= PIN_HIT * PIN_HIT then return "gossip", g end
   end
   local e = Over.edges.player
   if e and e.on and (e.ex - px) ^ 2 + (e.ey - py) ^ 2 <= 14 * 14 then return "me" end
@@ -2236,6 +2358,10 @@ function Map.click(px, py)
     Pins.clearWaypoint()
     sound("UI_MAP_WAYPOINT_REMOVE")
     return
+  elseif kind == "gossip" then
+    Over.dismissGossip()
+    sound("UI_MAP_WAYPOINT_REMOVE")
+    return
   elseif kind == "me" then
     Map.centerOnPlayer(true)
     return
@@ -2404,6 +2530,7 @@ ev:RegisterEvent("GROUP_ROSTER_UPDATE")
 ev:RegisterEvent("USER_WAYPOINT_UPDATED")
 ev:RegisterEvent("SUPER_TRACKING_CHANGED")
 ev:RegisterEvent("MAP_EXPLORATION_UPDATED")
+ev:RegisterEvent("DYNAMIC_GOSSIP_POI_UPDATED")
 ev:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" then
     if arg1 == ADDON_NAME then loadDB() end
@@ -2412,6 +2539,9 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     Geo.init()
     Bind.apply()
     run("login")
+    Over.updateGossip()
+  elseif event == "DYNAMIC_GOSSIP_POI_UPDATED" then
+    Over.gossipAsked()
   elseif event == "MAP_EXPLORATION_UPDATED" then
     -- (a new place explored: its zone's map drawn again, a moment later; a burst of these is one)
     if not Map.exploreSoon then

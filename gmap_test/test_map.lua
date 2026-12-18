@@ -8,7 +8,7 @@ local function check(cond, what)
 end
 local function near(a, b, eps) return a and b and math.abs(a - b) <= (eps or 1e-6) end
 
-M.load({ DIR .. "/Data.lua", DIR .. "/GussoMap.lua" }, "GussoMap")
+local ns = M.load({ DIR .. "/Data.lua", DIR .. "/GussoMap.lua" }, "GussoMap")
 check(type(GussoMap_Toggle) == "function", "the binding's function is global")
 check(SlashCmdList.GUSSOMAP ~= nil, "/gmap is there")
 
@@ -309,6 +309,53 @@ check(GussoMapDB.max == true and f:GetWidth() > 1800, "full screen")
 M.tick(0.02, 3)
 mm:Click()
 check(GussoMapDB.max == false and f:GetWidth() < 1300, "and back")
+
+-- a guard's directions: the game's flag on this map too (or the arrow toward it at the edge), gone
+-- when you get there, when the game takes it away or on a click; asked anew, back
+do
+  local poi
+  C_GossipInfo = {
+    GetPoiForUiMapID = function(m) return poi and poi.m == m and poi.id or nil end,
+    GetPoiInfo = function(m, id)
+      if poi and poi.m == m and poi.id == id then
+        return { name = poi.name, textureIndex = 7, position = CreateVector2D(poi.x, poi.y), inBattleMap = false }
+      end
+    end,
+  }
+  C_Map.GetMapWorldSize = function() return 1000, 700 end
+  C_Minimap = C_Minimap or {}
+  C_Minimap.GetPOITextureCoords = function() return 0.5, 0.5625, 0, 0.0625 end
+  local O = ns.Over
+  local best, pos = M.best, M.pos
+  M.best, M.pos = 1454, { 0.30, 0.40 }
+  local function seen()
+    return O.gp:IsShown() or (O.edges.gossip ~= nil and O.edges.gossip.on == true)
+  end
+  M.fire("DYNAMIC_GOSSIP_POI_UPDATED")
+  check(O.gossip == nil and not seen(), "no directions asked: no flag")
+  poi = { m = 1454, id = 3, x = 0.60, y = 0.70, name = "Bank of Orgrimmar" }
+  M.fire("DYNAMIC_GOSSIP_POI_UPDATED")
+  check(O.gossip ~= nil and O.gossip.name == "Bank of Orgrimmar" and seen(), "a guard's directions: the flag (or its arrow)")
+  check(O.gp.file == "Interface\\Minimap\\POIIcons", "the game's own icon for it")
+  M.pos = { 0.32, 0.41 }
+  M.tick(1.1)
+  check(O.gossip ~= nil, "still there on the way")
+  M.pos = { 0.605, 0.70 }
+  M.tick(1.1)
+  check(O.gossip == nil and not seen(), "there: gone")
+  M.pos = { 0.30, 0.40 }
+  M.tick(1.1)
+  check(O.gossip == nil, "and stays gone, walking off")
+  M.fire("DYNAMIC_GOSSIP_POI_UPDATED")
+  check(O.gossip ~= nil and seen(), "asked again: back")
+  O.dismissGossip()
+  check(O.gossip == nil and not seen(), "clicked away")
+  M.fire("DYNAMIC_GOSSIP_POI_UPDATED")
+  poi = nil
+  M.fire("DYNAMIC_GOSSIP_POI_UPDATED")
+  check(O.gossip == nil and not seen() and O.gossipTicker == nil, "the game takes it away: gone, nothing left checking")
+  M.best, M.pos = best, pos
+end
 
 -- /gmap
 SlashCmdList.GUSSOMAP("pins")

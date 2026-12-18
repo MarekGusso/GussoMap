@@ -19,6 +19,7 @@ It never touches Blizzard's map, so it can't cause "Interface action failed" the
 - **Guild and friends** – who's online, and where. Your location is shared with your guild and your friends who use Gusso Map or OpenMap - never with anyone else, and never from a dungeon, raid or battleground (you can turn it off in the settings).
 - **Your corpse** – while you're dead, where your body lies, as on Blizzard's map; out of view, an arrow at the edge points to it.
 - **Pins, waypoints and search** – Ctrl+click for a pin, click it for the game's waypoint; search for zones, dungeons and flight masters; the arrow in the title bar finds you.
+- **A guard's directions** – ask a town's guard where something is: the game's flag for it on the map too, an arrow at the edge when it's out of view, gone once you're there.
 - **Settings** – the gear in the map's title bar, or `/gmap settings`.
 
 ## Optional addons
