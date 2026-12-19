@@ -2231,11 +2231,11 @@ do
       InstanceWing = function(id) return id == 229 and wingSaid or nil end,
       RunLogSpireSide = function() return sideSaid end }
   end
-  local function open(wing, side)
+  local function open(wing, side, sub)
     wingSaid, sideSaid = wing, side
     ForeverDungeonJournal_NS = dj()
     M.instance, M.instanceKind, M.instanceID = true, "party", 229
-    M.best, M.pos, M.subzone = nil, nil, nil
+    M.best, M.pos, M.subzone = nil, nil, sub
     f:Hide()
     M.fire("PLAYER_ENTERING_WORLD")
     M.now = M.now + 61
@@ -2254,8 +2254,17 @@ do
     "its bosses on its top floor (the journal's places), Emberseer on Lower's floor the game's map has him")
   local gx = 304.398 - gor.at[3] * (304.398 + 286.828)
   check(math.abs(gx - (0.44 * 700 - 300)) < 1, "where the journal has them in the world")
+  open("Upper Blackrock Spire", nil, "Hall of Blackhand")
+  check(D.floorIdx == 7 and D.hereIdx == 7 and D.floorAt(100, -400) == 7,
+    "in Upper where the place is named as a floor of Lower's: its own top all the same (found too)")
   open(nil, "Upper Blackrock Spire")
   check(D.inst[2] == "Upper Blackrock Spire", "its run log's side of the Spire, where it hasn't the wing")
+  local gii = GetInstanceInfo
+  GetInstanceInfo = function() return "Blackrock Spire", M.instanceKind or "none", 1, "Normal", 5, 0, false, M.instanceID end
+  GetMinimapZoneText = function() return "Blackrock Spire" end
+  open("Lower Blackrock Spire", nil, "")
+  check(D.inst[2] == "Lower Blackrock Spire" and D.hereIdx == nil, "the minimap naming only the instance: no floor of it")
+  GetInstanceInfo, GetMinimapZoneText = gii, nil
   open("Lower Blackrock Spire")
   check(D.inst[2] == "Lower Blackrock Spire" and bossOf("Highlord Omokk") and not bossOf("Goraluk Anvilcrack"),
     "Lower: the journal says so")

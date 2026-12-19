@@ -515,21 +515,49 @@ local function namesOf(key, floors)
   return idx
 end
 
--- the floors the game's name for where you are points to (the place, the minimap's): { floor = true }
+-- the floors the game's name for where you are points to (the place, the minimap's): { floor = true }. Not
+-- the instance's own name (the minimap's where a place has none: Blackrock Spire's one floor of six has a
+-- room named so)
 local function namedFloors(key, floors)
   local idx, out = namesOf(key, floors), {}
-  for _, n in ipairs({ plain(call(GetSubZoneText)), plain(call(GetMinimapZoneText)) }) do
-    local set = type(n) == "string" and n ~= "" and idx[plainName(n)]
+  local inst = plain((call(GetInstanceInfo)))
+  local said = { plain(call(GetSubZoneText)), plain(call(GetMinimapZoneText)) }
+  for k = 1, 2 do
+    local n = said[k]
+    local set = type(n) == "string" and n ~= "" and not same(n, inst) and idx[plainName(n)]
     for i in pairs(set or {}) do out[i] = true end
   end
   return out
 end
 
+-- a wing's own floors, where the dungeon's maps have floors a wing's (Upper Blackrock Spire's: its top):
+-- { [floor] = true }, and how many; nil: none
+local function ownFloors(floors, wing)
+  local own, n = nil, 0
+  for i, fl in ipairs(wing and floors or {}) do
+    if fl.wing == wing then
+      own, n = own or {}, n + 1
+      own[i] = true
+    end
+  end
+  return own, n
+end
+
 -- the floor you're on: by the name of the map you're on, or of the place (and the places on each floor,
--- DungeonFrames.lua), or its place among the game's floors
-function D.hereFloor(floors, key)
+-- DungeonFrames.lua), or its place among the game's floors. wing: the wing you're in - in one with floors
+-- of its own, one of those (its only one, where nothing says which)
+function D.hereFloor(floors, key, wing)
   if not floors then return end
   if floors.tiled then return floors.tiled end
+  local own, nOwn = ownFloors(floors, wing)
+  local i = D.namedFloor(floors, key)
+  if not own or (i and own[i]) then return i end
+  if nOwn == 1 then
+    for j in pairs(own) do return j end
+  end
+end
+
+function D.namedFloor(floors, key)
   local best = plain(call(C_Map.GetBestMapForUnit, "player"))
   local names, members, order = {}, nil, nil
   if best then
@@ -596,6 +624,7 @@ function D.here()
       if fl.wing == c[2] or WING_FLOORS[c[2]] == fl.name then inst = c end
     end
   end
+  if #list > 1 then idx = D.hereFloor(floors, id, inst[2]) end
   return inst, idx, id
 end
 
@@ -1284,8 +1313,12 @@ function D.floorAt(x, y)
     end
     return best
   end
+  -- (in a wing with floors of its own: those of them)
+  local own = ownFloors(floors, D.inst and D.inst[2])
   for i, fr in ipairs(frames or {}) do
-    if fr and x >= fr[1] - 5 and x <= fr[3] + 5 and y >= fr[2] - 5 and y <= fr[4] + 5 then here[#here + 1] = i end
+    if fr and x >= fr[1] - 5 and x <= fr[3] + 5 and y >= fr[2] - 5 and y <= fr[4] + 5 and (not own or own[i]) then
+      here[#here + 1] = i
+    end
   end
   if #here <= 1 then return here[1] end
   local named = namedFloors(D.inst[1], D.floors)
@@ -2185,7 +2218,7 @@ function D.open(inst, opts)
   D.frames = D.floors and D.floors.frames or not D.mapDJ and ns.DungeonFrames and ns.DungeonFrames[inst[1]] or nil
   D.youIdx, D.manualAt, D.zoom, D.panX, D.panY, D.panAt, D.drag = nil, nil, 1, 0, 0, nil, nil
   D.levelZ, D.zoomedTo = nil, nil
-  D.hereIdx = D.inside and (asked or D.hereFloor(D.floors, inst[1])) or nil
+  D.hereIdx = D.inside and (asked or D.hereFloor(D.floors, inst[1], inst[2])) or nil
   D.bosses = D.collect(inst)
   for _, mk in ipairs(DJ.maps(inst)) do D.borrow(mk[1], mk[2]) end
   D.places(inst[1])
@@ -2269,7 +2302,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, _, _, a5)
     -- (in the dungeon, its map open: the floor you've come to)
     if D.frame and D.frame:IsShown() and D.inside and D.inside == D.instanceID()
       and not (ns.Locate and ns.Locate.state == "found") then
-      local idx = D.hereFloor(D.floors, D.inst and D.inst[1])
+      local idx = D.hereFloor(D.floors, D.inst and D.inst[1], D.inst and D.inst[2])
       if idx and idx ~= D.hereIdx then
         D.hereIdx = idx
         D.show(idx)
