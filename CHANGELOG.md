@@ -2,6 +2,10 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.16.0
+
+- Gathering routes: the new button by Find me in the title bar lists what GatherMate2 has in the zone in view (else the one you're in), kind by kind, with how many of each (Mining: Rich Thorium Vein, Heavy Thorium Vein …). Tick what you want to gather there and a loop goes through all of those nodes – the shortest it finds – drawn on the map with their icons, and on the minimap round you as you go (turned with it, where it turns; a setting). Each zone keeps its own pick, and the loop is made anew as GatherMate2 finds more. The menu says how long a round is.
+
 ## 2.15.0
 
 - The Barrow Deeps: its five bosses open from the start (Chillhowl, Amethrax, Elder Tangleclaw, Well of Sorrow, Khalith the Dreadspinner) have their skulls on its map, where the fights start – from a raid guide's maps of each fight, lined up with the game's own minimap tiles of the raid. The three behind the prison door aren't known yet. Its three ways in are on the map too: from Winterspring, from Mount Hyjal and from Blackmaw Hold.

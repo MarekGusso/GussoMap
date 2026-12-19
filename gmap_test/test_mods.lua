@@ -355,7 +355,7 @@ for line in io.lines(DIR .. "/GussoMap.toc") do
   line = line:gsub("\r", "")
   if line ~= "" and not line:match("^##") then files[#files + 1] = DIR .. "/" .. line:gsub("\\", "/") end
 end
-check(#files == 22, "the toc lists 22 files (" .. #files .. ")")
+check(#files == 23, "the toc lists 23 files (" .. #files .. ")")
 local ns = M.load(files, "GussoMap")
 check(ns.MapPlaces and ns.MapFlights and ns.MapDungeonMaps and ns.MapMinimap and ns.SEED, "OpenMap's data and the seed load")
 -- (someone who has played with it: the flight masters this character learned)
@@ -3575,6 +3575,106 @@ M.fire("QUEST_LOG_UPDATE")
 QL.dirty = true
 M.tick(0.6, 2)
 check(#M.errors == 0, "no errors in any zone (" .. #M.errors .. ")")
+
+---------------------------------------------------------------------------------------------------
+-- gathering routes: the pick of what GatherMate2 has in the zone, a loop through all those picked (the
+-- nearest each time, mended where it doubles back), on the map and on the minimap round you
+---------------------------------------------------------------------------------------------------
+;(function()
+  local Rt, GM = ns.Routes, M.GM
+  M.best, M.pos, M.instance = 1411, { 0.5, 0.5 }, false
+  M.cvars.rotateMinimap = "0"
+  -- (twelve iron veins round you, 150 yards off, in no order)
+  GM.names.Mining[203] = "Iron Deposit"
+  GM.nodeTextures.Mining[203] = "Interface\\AddOns\\GatherMate2\\Artwork\\Mining\\iron"
+  local W, H = ns.Geo.W * 0.04, ns.Geo.H * 0.13
+  local rw = 1.5
+  for _, k in ipairs({ 0, 7, 3, 10, 5, 1, 8, 11, 2, 6, 9, 4 }) do
+    local a = k * math.pi / 6
+    GM:AddNode(1411, 0.5 + rw * math.cos(a) / W, 0.5 + rw * math.sin(a) / H, "Mining", 203)
+  end
+  ns.View.fitMap(1411)
+  M.tick(0.05, 40)
+  local got
+  local realMenu = ns.Places.menu
+  ns.Places.menu = function(_, _, e) got = e end
+  Rt.menu()
+  local iron
+  for _, e in ipairs(got or {}) do
+    if e.text:find("Iron Deposit", 1, true) then iron = e end
+  end
+  check(got and got[1].text:find("Durotar", 1, true) and iron and iron.text:find("12", 1, true) and iron.fn,
+    "the pick: the zone's kinds and nodes from GatherMate2, how many of each")
+  iron.fn()
+  local loop = Rt.loops[1411]
+  local db = GussoMapDB
+  check(db.gatherRoutes and db.gatherRoutes[1411] and db.gatherRoutes[1411]["Mining:203"] and loop and #loop.order == 12,
+    "picked: kept for the zone, a loop through the twelve")
+  local again
+  for _, e in ipairs(got) do
+    if e.text:find("Iron Deposit", 1, true) then again = e end
+  end
+  check(again and again.text:find("Check", 1, true), "the menu again, the pick ticked")
+  for _ = 1, 40 do M.tick(0.02, 1) end
+  local len = 0
+  for k = 1, 12 do
+    local a, b = loop.pts[loop.order[k]], loop.pts[loop.order[k % 12 + 1]]
+    len = len + math.sqrt((a[1] - b[1]) ^ 2 + (a[2] - b[2]) ^ 2)
+  end
+  local best = 12 * 2 * rw * math.sin(math.pi / 12)
+  check(loop.done and math.abs(len - best) < 0.01 * best, ("mended: the round itself (%.3f, best %.3f)"):format(len, best))
+  local seen = {}
+  for _, i in ipairs(loop.order) do seen[i] = true end
+  local all = 0
+  for _ in pairs(seen) do all = all + 1 end
+  check(all == 12 and Rt.lines.n == 24 and #Rt.set.items == 12, "each vein once; on the map: its legs and their icons")
+  -- (on the minimap: the legs round you, cut to its circle - 200 yards across from the middle)
+  local radius = M.viewRadius
+  M.viewRadius = 200
+  M.now = M.now + 1
+  M.tick(0.06, 2)
+  local MMr = Rt.mini
+  local inside, n = true, MMr.n
+  for i = 1, n do
+    local l = MMr.lines[i]
+    for _, p in ipairs({ l.from, l.to }) do
+      if math.sqrt(p[1] ^ 2 + p[2] ^ 2) > 99 - 2 + 0.01 then inside = false end
+    end
+  end
+  check(n >= 12 and inside and MMr.lines[1].shown, "on the minimap: its legs round you, none past its circle (" .. n .. ")")
+  local x0, y0 = MMr.lines[1].from[1], MMr.lines[1].from[2]
+  M.cvars.rotateMinimap, M.facing = "1", math.pi / 2
+  M.now = M.now + 1
+  M.tick(0.06, 2)
+  local x1, y1 = MMr.lines[1].from[1], MMr.lines[1].from[2]
+  check(math.abs(math.sqrt(x0 * x0 + y0 * y0) - math.sqrt(x1 * x1 + y1 * y1)) < 0.5 and math.abs(x0 - x1) + math.abs(y0 - y1) > 1,
+    "the minimap turning: the loop turns with it")
+  M.cvars.rotateMinimap = "0"
+  GussoMapAPI.Set("gatherRouteMini", false)
+  M.now = M.now + 1
+  M.tick(0.06, 2)
+  check(MMr.n == 0, "the setting off: none on the minimap")
+  GussoMapAPI.Set("gatherRouteMini", true)
+  -- (a vein found since: the loop made anew as the map opens)
+  GM:AddNode(1411, 0.5, 0.5 + 2 * rw / H, "Mining", 203)
+  Rt.refresh()
+  check(#Rt.loops[1411].order == 13, "GatherMate2 has one more: the loop through it too")
+  for _, e in ipairs(got) do
+    if e.text:find("Iron Deposit", 1, true) then iron = e end
+  end
+  Rt.menu()
+  for _, e in ipairs(got) do
+    if e.text:find("Iron Deposit", 1, true) then iron = e end
+  end
+  iron.fn()
+  M.now = M.now + 1
+  M.tick(0.06, 2)
+  check(not Rt.loops[1411] and Rt.lines.n == 0 and #Rt.set.items == 0 and MMr.n == 0 and not db.gatherRoutes[1411],
+    "picked again: put back - the loop gone from the map and the minimap")
+  ns.Places.menu = realMenu
+  M.viewRadius = radius
+  check(#M.errors == 0, "no errors (" .. #M.errors .. ")")
+end)()
 
 ---------------------------------------------------------------------------------------------------
 -- up close: the minimap's tiles; and nothing broke
