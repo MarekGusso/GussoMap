@@ -13,6 +13,7 @@ Each version's section is the changelog of its file on CurseForge.
 - The old dungeons' bosses without a place too: Scholomance (Jandice Barov, Rattlegore, Darkreaver, Kormok), Stratholme (Jarien and Sothos, the Black Guard Swordsmith), Blackrock Depths (Theldren, Panzor), Dire Maul (Isalien, Lord Hel'nurath), Gnomeregan, Razorfen Kraul and Downs, the Scarlet Monastery's Graveyard and Zul'Farrak – a summoned boss where it's summoned, a rare at its places.
 - The Sunken Temple's six Atal'ai on the balconies: one row with their loot, the six under it, a skull on each balcony (which one stands where changes each time); done when all six are.
 - Lower Blackrock Spire: its way in and the bosses the journal has on its Upper Spire map; Stratholme: the ways in of both its maps.
+- Upper Blackrock Spire: inside it, the map is Upper's – its bosses and what they drop, not Lower's (both halves are one instance; which one you're in is DungeonJournal's word on it). Its bosses at the top (Solakar, Goraluk, Rend and Gyth, the Beast, Lord Valthalak, Drakkisath) are on the Spire's seventh floor, its top, which it opens on.
 - A guard's directions: ask a town's guard where something is and the game's flag for it shows on Gusso Map too, with an arrow at the map's edge when it's out of view. It goes once you get there (or the game takes it away), and a click takes it away too.
 
 ## 2.14.2

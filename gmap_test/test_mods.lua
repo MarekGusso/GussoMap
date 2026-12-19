@@ -2209,6 +2209,66 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
+-- Blackrock Spire's two halves, one instance: the journal's word on which you're in (else the floor's);
+-- Upper's bosses on its top floor (the seventh: the box of the other six), the first one Lower's floor's
+do
+  local wingSaid, sideSaid
+  local function dj()
+    return { DB = {
+        ["Lower Blackrock Spire"] = { quests = {}, bosses = { { name = "Highlord Omokk" }, { name = "Overlord Wyrmthalak" } } },
+        ["Upper Blackrock Spire"] = { quests = {}, bosses = { { name = "Pyroguard Emberseer" },
+          { name = "Goraluk Anvilcrack", loot = { { 13498, "Handcrafted Mastersmith Leggings", "Legs, Plate", 3 } } },
+          { name = "General Drakkisath" } } } },
+      DUNGEON_MAPS = { ["Upper Blackrock Spire"] = { floors = { { texture = "Interface\\AddOns\\X\\UBRS.blp", texBottom = 0.667 } },
+        entrance = { floor = 1, x = 0.5, y = 0.9 },
+        bosses = { { name = "Pyroguard Emberseer", x = 0.1, y = 0.1 }, { name = "Goraluk Anvilcrack", x = 0.43, y = 0.44 },
+          { name = "General Drakkisath", x = 0.46, y = 0.73 } } } },
+      -- (its picture of Upper: a plain one of the world's box round the Spire)
+      DungeonPosOnMap = function(key, x, y)
+        if key ~= "Upper Blackrock Spire|1" then return end
+        return (y + 900) / 1000, (x + 300) / 700
+      end,
+      InstanceWing = function(id) return id == 229 and wingSaid or nil end,
+      RunLogSpireSide = function() return sideSaid end }
+  end
+  local function open(wing, side)
+    wingSaid, sideSaid = wing, side
+    ForeverDungeonJournal_NS = dj()
+    M.instance, M.instanceKind, M.instanceID = true, "party", 229
+    M.best, M.pos, M.subzone = nil, nil, nil
+    f:Hide()
+    M.fire("PLAYER_ENTERING_WORLD")
+    M.now = M.now + 61
+    GussoMap_Toggle()
+  end
+  local function bossOf(name)
+    for _, b in ipairs(D.bosses) do if b.name == name then return b end end
+  end
+  open("Upper Blackrock Spire")
+  local gor, em, dr = bossOf("Goraluk Anvilcrack"), bossOf("Pyroguard Emberseer"), bossOf("General Drakkisath")
+  check(D.inst and D.inst[2] == "Upper Blackrock Spire" and gor and not bossOf("Highlord Omokk"),
+    "Upper Blackrock Spire: the journal says you're in it - its bosses, not Lower's")
+  check(D.floorIdx == 7 and D.floors[7].name == "Upper Blackrock Spire" and D.frames[7] and D.frames[7][1] == D.frames[6][1],
+    "its own floor first, named; drawn in the box of the other six")
+  check(gor.at and gor.at[1] == 7 and dr.at and dr.at[1] == 7 and em.at and em.at[1] == 6,
+    "its bosses on its top floor (the journal's places), Emberseer on Lower's floor the game's map has him")
+  local gx = 304.398 - gor.at[3] * (304.398 + 286.828)
+  check(math.abs(gx - (0.44 * 700 - 300)) < 1, "where the journal has them in the world")
+  open(nil, "Upper Blackrock Spire")
+  check(D.inst[2] == "Upper Blackrock Spire", "its run log's side of the Spire, where it hasn't the wing")
+  open("Lower Blackrock Spire")
+  check(D.inst[2] == "Lower Blackrock Spire" and bossOf("Highlord Omokk") and not bossOf("Goraluk Anvilcrack"),
+    "Lower: the journal says so")
+  open(nil, nil)
+  check(D.inst[2] == "Lower Blackrock Spire", "nothing said, no floor known: as before (Lower)")
+  f:Hide()
+  check(#M.errors == 0, "no errors")
+  ForeverDungeonJournal_NS = nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best, M.pos = 1411, { 0.5, 0.4 }
+  M.fire("PLAYER_ENTERING_WORLD")
+end
+
 -- which way the keys move you (finding you by sight follows it): the turning keys sideways while the right
 -- mouse button turns the camera; running on its own ahead, till the key ahead or back is pressed
 do

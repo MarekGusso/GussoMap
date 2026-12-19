@@ -46,6 +46,20 @@ local WING_FLOORS = {
   ["Scarlet Monastery - Graveyard"] = "Graveyard", ["Scarlet Monastery - Library"] = "Library",
   ["Scarlet Monastery - Armory"] = "Armory", ["Scarlet Monastery - Cathedral"] = "Cathedral",
 }
+-- a floor of the game's maps its tables haven't (DungeonFrames.lua: false), where we know it: drawn in the
+-- box of the world another floor of the dungeon is - Blackrock Spire's seventh, Upper's top (its picture
+-- has the rooms where the servers have the bosses at the top: Goraluk, Rend, the Beast, Drakkisath), as
+-- its other six. { [instance] = { [floor] = { the floor whose box, its name } } }
+local SAME_BOX = { [229] = { [7] = { 6, "Upper Blackrock Spire" } } }
+for id, set in pairs(SAME_BOX) do
+  local frames, maps = ns.DungeonFrames and ns.DungeonFrames[id], ns.MapDungeonMaps and ns.MapDungeonMaps[id]
+  for i, s in pairs(frames and set or {}) do
+    local from = frames[s[1]]
+    if frames[i] == false and type(from) == "table" then frames[i] = { from[1], from[2], from[3], from[4], names = {} } end
+    if maps and type(maps[i]) == "table" and not maps[i].name then maps[i].name = s[2] end
+  end
+end
+
 local SKULL = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"
 local CHECK = "Interface\\RaidFrame\\ReadyCheck-Ready"
 local RACE_BIT = { Human = 1, Orc = 2, Dwarf = 4, NightElf = 8, Scourge = 16, Tauren = 32, Gnome = 64, Troll = 128 }
@@ -116,6 +130,21 @@ function DJ.pages(inst)
   end
   table.sort(out, function(a, b) return a.key < b.key end)
   return out
+end
+
+-- the journal's word on which of an instance's wings you're in, where they share one instance (Blackrock
+-- Spire's two halves: by the door you came in by, the rooms you've been in, who's been killed): its name
+-- for the wing; nil: it has none
+function DJ.wingHere(id)
+  local dj = DJ.get()
+  if not dj then return end
+  for _, name in ipairs({ "InstanceWing", "RunLogSpireSide" }) do
+    local fn = dj[name]
+    if type(fn) == "function" then
+      local ok, w = pcall(fn, id)
+      if ok and type(w) == "string" and w ~= "" then return w end
+    end
+  end
 end
 
 -- its map of a dungeon (one, else none): { floors = { { texture, texRight, texBottom, label } }, bosses =
@@ -556,7 +585,13 @@ function D.here()
   local floors = D.floorsFor(inst)
   local idx = D.hereFloor(floors, inst[1])
   local fl = idx and floors[idx]
-  if fl and #list > 1 then
+  -- (one of the wings sharing the instance: the journal's word on which, else the floor's - Upper
+  -- Blackrock Spire's first rooms are on floors of Lower's)
+  local told, picked = #list > 1 and DJ.wingHere(id), false
+  for _, c in ipairs(told and list or {}) do
+    if plainName(c[2]) == plainName(told) then inst, picked = c, true end
+  end
+  if fl and #list > 1 and not picked then
     for _, c in ipairs(list) do
       if fl.wing == c[2] or WING_FLOORS[c[2]] == fl.name then inst = c end
     end
@@ -1846,9 +1881,12 @@ end
 
 -- a point of the world on our floors: { floor, x, y } - the smallest of those it's on (its height, where
 -- given, among those at heights), else the nearest, not 60 yards off; nil: none. want: only the floor of
--- that name (where the game's maps draw a place on more floors than the one it's on)
+-- that name (where the game's maps draw a place on more floors than the one it's on). Of floors drawn in
+-- the same box, the wing's own (Upper Blackrock Spire's: its top)
 function D.onFloors(wx, wy, wz, want)
   local frames = D.frames
+  local wing = D.inst and D.inst[2]
+  local function own(j) return j and wing and D.floors[j].wing == wing end
   local best, bd, area
   for _, j in ipairs((D.placed())) do
     local b, a = frames[j], D.floors[j].part
@@ -1856,7 +1894,9 @@ function D.onFloors(wx, wy, wz, want)
     local d, ar = dx * dx + dy * dy, (b[3] - b[1]) * (b[4] - b[2])
     if wz and a and a[5] and (wz < a[5] - 20 or wz > a[6] + 20) then d = d + 1e6 end
     if want and D.floors[j].name ~= want then d = math.huge end
-    if not bd or d < bd or (d == bd and ar < area) then best, bd, area = j, d, ar end
+    if not bd or d < bd or (d == bd and (ar < area or (ar == area and own(j) and not own(best)))) then
+      best, bd, area = j, d, ar
+    end
   end
   if bd and bd >= 1e6 then bd = bd - 1e6 end   -- (at a height none is at: as though not given)
   if not best or bd > 60 * 60 then return end
