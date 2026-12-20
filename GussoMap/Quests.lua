@@ -506,7 +506,9 @@ local function frame(points)
 end
 
 -- the map on a quest: on the zone the game has it in, as Blizzard's map opens on it (Questie's places
--- there, and the game's own); no place known, the game's map for it, else the quest log's zone for it
+-- there, and the game's own); a quest not done yet, where it's handed in with them when it's in their
+-- zone (else alone, nothing else known); no place known, the game's map for it, else the quest log's
+-- zone for it
 function Q.go(q, zone)
   local points, g = {}, nil
   if q then points, g = wanted(q) end
@@ -518,6 +520,20 @@ function Q.go(q, zone)
         if p.wx >= l and p.wx <= r and p.wy >= t and p.wy <= b then near[#near + 1] = p end
       end
       if #near > 0 then points = near end
+    end
+  end
+  local turn = q and not q.complete and Q.turnPlace and Q.turnPlace(q)
+  if turn then
+    if #points == 0 then
+      points = { turn }
+    else
+      for _, p in ipairs(points) do
+        local l, t, r, b = zoneRect(p.wx, p.wy)
+        if l and turn.wx >= l and turn.wx <= r and turn.wy >= t and turn.wy <= b then
+          points[#points + 1] = turn
+          break
+        end
+      end
     end
   end
   if frame(points) then
@@ -717,6 +733,45 @@ function Q.poiRebuild(force)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- where the quest whose page is open is handed in, while it isn't done yet (Questie shows that only
+-- once it's done, the game not at all): a grey ?, on the game's round button, at any zoom. Point at it:
+-- the quest, who takes it, what's left to do; click: its page
+---------------------------------------------------------------------------------------------------
+local TURN_ICON = "Interface\\GossipFrame\\IncompleteQuestIcon"
+
+local function turnTip(set, items, tip)
+  local it = items[1]
+  local q, p = it.quest, it.place
+  local r, g, b = difficulty(q.level)
+  tip:AddLine((q.level > 0 and ("[" .. q.level .. "] ") or "") .. q.title, r, g, b)
+  tip:AddLine("Turn in here" .. (p.name and (": " .. p.name) or ""), 0.6, 0.8, 1, true)
+  for _, o in ipairs(q.objectives) do
+    if not o.done then tip:AddLine("- " .. o.text, 1, 1, 1, true) end
+  end
+  tip:AddLine("Click: quest details", 0.6, 0.8, 1)
+end
+
+Q.turnMark = Marks.new("questTurnIn", { level = 22, minZoom = 0, hit = 11, tip = turnTip,
+  click = function(set, it) return Q.openByID(it.quest.id) end })
+
+local turnFor
+function Q.turnRebuild(force)
+  local shown = Q.detail and not Q.info and UI.panel and UI.panel:IsShown() and Q.dpage and Q.dpage:IsShown()
+  local q = shown and Q.byId(Q.detail) or nil
+  local id = q and not q.complete and not q.failed and q.id or nil
+  if not force and id == turnFor then return end
+  turnFor = id
+  local p = id and Q.turnPlace(q)
+  local items = {}
+  if p then
+    items[1] = { wx = p.wx, wy = p.wy, tex = TURN_ICON, size = ICON, quest = q, place = p,
+      under = Marks.hasAtlas(POI_DISC) and { atlas = POI_DISC, size = DISC }
+        or { tex = MEDIA .. "Dot", size = DISC * 0.8, r = 0.13, g = 0.1, b = 0.05, a = 0.85 } }
+  end
+  Marks.setItems(Q.turnMark, items)
+end
+
+---------------------------------------------------------------------------------------------------
 -- what can be done with a quest
 ---------------------------------------------------------------------------------------------------
 -- whether the game tracks a quest (nothing: it can't say)
@@ -751,6 +806,68 @@ function Q.toggleWatch(q)
   q.watched = now
   sound(q.watched and "IG_MAINMENU_OPTION_CHECKBOX_ON" or "IG_MAINMENU_OPTION_CHECKBOX_OFF")
   Q.dirty = true
+end
+
+---------------------------------------------------------------------------------------------------
+-- a quest you've just picked up: tracked at once (the setting), and the map opened soon after opens on
+-- it (the setting): its page beside the map, where to go and where to hand it in
+---------------------------------------------------------------------------------------------------
+ns.DEFAULTS.questAutoTrack = true
+ns.DEFAULTS.questOpenTaken = true
+Q.TAKEN_FOR = 20   -- s: the map opened this soon after you pick up a quest opens on it
+
+-- the quest picked up, from the event's words: its ID alone, or (older clients) its place in the log
+-- and then its ID
+local function takenID(a1, a2)
+  a1, a2 = num(a1), num(a2)
+  local function inLog(id) return id ~= nil and num(call(C_QuestLog.GetLogIndexForQuestID, id)) ~= nil end
+  if inLog(a2) then return a2 end
+  if inLog(a1) then return a1 end
+  return a2 or a1
+end
+
+-- tracked, as the game would (no more than it tracks at once: said so then); false: not in the log
+-- yet (tried again as the log changes)
+function Q.trackTaken(id)
+  local db = ns.db()
+  local C = C_QuestLog
+  if not (db and db.questAutoTrack and C and C.AddQuestWatch) then return true end
+  if not num(call(C.GetLogIndexForQuestID, id)) then return false end
+  if watchedNow(id) ~= false then return true end   -- (tracked already, or the game can't say)
+  local consts = Constants and Constants.QuestWatchConsts
+  local max = consts and num(consts.MAX_QUEST_WATCHES)
+  local n = num(call(C.GetNumQuestWatches))
+  if max and n and n >= max then
+    local title = text(call(C.GetTitleForQuestID, id)) or "The quest"
+    say(("%s isn't tracked - the game tracks %d quests at most"):format(title, max))
+    return true
+  end
+  call(C.AddQuestWatch, id)
+  Q.dirty = true
+  return true
+end
+
+function Q.taken(a1, a2)
+  local id = takenID(a1, a2)
+  if not id then return end
+  local now = GetTime()
+  Q.justTaken = { id = id, at = now }
+  Q.toTrack = not Q.trackTaken(id) and { id = id, at = now } or nil
+end
+
+-- the map opened: on the quest just picked up (once), when it's still in your log. In a dungeon, its
+-- map open: the page over its card, as a click on the quest there
+function Q.showTaken(id)
+  Q.read()
+  local q = Q.byId(id)
+  if not q then return false end
+  local D = ns.Dungeon
+  if D and D.questPage and D.frame and D.frame:IsShown() then
+    D.questPage(q)
+  else
+    Q.open(q)
+  end
+  return true
 end
 
 function Q.isNav(q) return Q.nav ~= nil and Q.nav.id == q.id end
@@ -971,7 +1088,9 @@ local function rowClick(self, button)
     end
     return
   end
-  if q then
+  if self.place then
+    Q.showPlace(self.place)
+  elseif q then
     Q.open(q)
   elseif self.zone then
     Q.go(nil, self.zone)
@@ -1061,7 +1180,7 @@ local function stacker(pool, content, width)
     local rw = pool[n] or newRow(content, pool, n)
     y = y + (gap or 0)
     indent = indent or 0
-    rw.quest, rw.zone, rw.tip, rw.item, rw.turn, rw.reward, rw.useItem = nil, nil, nil, nil, nil, nil, nil
+    rw.quest, rw.zone, rw.tip, rw.item, rw.turn, rw.reward, rw.useItem, rw.place = nil, nil, nil, nil, nil, nil, nil, nil
     if rw.use then rw.use:Hide() end
     rw.bg:Hide()
     rw:EnableMouse(true)
@@ -1283,13 +1402,23 @@ function Q.fillDetail()
   local r, g, b = difficulty(q.level)
   add(q.title, "GameFontNormalLarge", r, g, b)
   add((q.level > 0 and ("Level " .. q.level .. "   ") or "") .. (q.header or ""), "GameFontDisableSmall", 0.7, 0.7, 0.7, 0, 1)
-  if q.complete then
+  -- (who takes it, and where: a click, there on the map)
+  local function turnLine(words, r2, g2, b2)
     local t = Q.turnIn(q.id)
     local zone = t.map and Geo.name(Geo.zoneOf(t.map) or t.map)
-    add(CHECK .. "Complete - turn in" .. (t.npc and (" to: " .. t.npc) or "") .. (zone and (" (" .. zone .. ")") or ""),
-      "GameFontHighlightSmall", 0.3, 1, 0.3, 0, 6)
+    local rw = add(words .. (t.npc and (" to: " .. t.npc) or "") .. (zone and (" (" .. zone .. ")") or ""),
+      "GameFontHighlightSmall", r2, g2, b2, 0, 6)
+    rw.place = Q.turnPlace(q)
+    if rw.place then rw.tip = "Click: where it's handed in, on the map" end
+    return t
+  end
+  if q.complete then
+    turnLine(CHECK .. "Complete - turn in", 0.3, 1, 0.3)
   elseif q.failed then
     add("Failed", "GameFontHighlightSmall", 1, 0.25, 0.25, 0, 6)
+  else
+    local t = Q.turnIn(q.id)
+    if t.npc or t.map then turnLine("Turn in", 0.6, 0.8, 1) end
   end
   -- what to do
   local idx = num(call(C_QuestLog.GetLogIndexForQuestID, q.id)) or q.index
@@ -1401,6 +1530,27 @@ local function giver(id, key)
     local eid = type(list) == "table" and num(list[1])
     if eid then return placeOf(kind, eid) end
   end
+end
+
+-- where a quest of yours is handed in: its taker's place (Questie's; the nearest, more than one),
+-- on a map of the world; nothing: not known
+function Q.turnPlace(q)
+  local p = q and q.id and giver(q.id, "finishedBy")
+  if p and p.wx then return p end
+end
+
+-- the map at a place, zoomed in and pinged; the page over a dungeon's card: the world's map instead,
+-- the page beside it
+function Q.showPlace(p)
+  local D = ns.Dungeon
+  if Q.over and D and D.frame and D.frame:IsShown() then
+    local q = Q.byId(Q.detail)
+    D.close()
+    if q then Q.open(q) end
+  end
+  View.glide(p.wx, p.wy, math.max(V.s, View.fitWorld() * 8))
+  Over.startPing(p.wx, p.wy)
+  sound("IG_MAINMENU_OPTION_CHECKBOX_ON")
 end
 
 -- { id, name, level, requires, done, j (the journal's), from, to }
@@ -1799,6 +1949,12 @@ table.insert(ns.hooks.build, Q.build)
 
 local nextFill, nextRing, nextFollow, nextPoi, soonestPoi = 0, 0, 0, 0, 0
 table.insert(ns.hooks.tick, function(now)
+  -- (the quest just picked up, the map opened: once every other opening's done, a dungeon's map too)
+  if Q.takenShow then
+    local id = Q.takenShow
+    Q.takenShow = nil
+    Q.showTaken(id)
+  end
   local open = UI.panel and UI.panel:IsShown()
   if Q.dirty and open and now >= nextFill then
     nextFill = now + 0.5
@@ -1814,6 +1970,7 @@ table.insert(ns.hooks.tick, function(now)
     nextRing = now + 0.5
     Q.ringDirty = false
     Q.ringNav()
+    Q.turnRebuild()
   end
   -- (the game's places: as your quests or the game's places for them change, else every few seconds)
   if (Q.poiDirty and now >= soonestPoi) or now >= nextPoi then
@@ -1827,6 +1984,10 @@ table.insert(ns.hooks.show, function()
   Q.stale = true
   Q.poiRebuild(true)
   Q.ringNav(true)
+  Q.turnRebuild(true)
+  local t, db = Q.justTaken, ns.db()
+  Q.justTaken = nil
+  if t and db and db.questOpenTaken and GetTime() - t.at <= Q.TAKEN_FOR then Q.takenShow = t.id end
 end)
 table.insert(ns.hooks.hide, function()
   Marks.setItems(Q.ring, {})
@@ -1849,9 +2010,13 @@ for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUE
   "BAG_UPDATE_DELAYED", "QUEST_POI_UPDATE" }) do
   pcall(ev.RegisterEvent, ev, e)
 end
-ev:SetScript("OnEvent", function(_, event)
+ev:SetScript("OnEvent", function(_, event, a1, a2)
   -- (the game guided to flight masters in turn, finding you in a dungeon: none of it ours)
   if event == "SUPER_TRACKING_CHANGED" and ns.Locate and ns.Locate.running then return end
+  if event == "QUEST_ACCEPTED" then Q.taken(a1, a2) end
+  -- (one picked up not in the log yet when the game said so: tracked as it gets there, a while at most)
+  local tt = Q.toTrack
+  if tt and event == "QUEST_LOG_UPDATE" and (Q.trackTaken(tt.id) or GetTime() - tt.at > 10) then Q.toTrack = nil end
   -- (items come in bursts as the game loads them, and your bags change often: only while the list is open)
   local open = UI.panel and UI.panel:IsShown()
   if (event == "GET_ITEM_INFO_RECEIVED" or event == "BAG_UPDATE_DELAYED") and not open then return end

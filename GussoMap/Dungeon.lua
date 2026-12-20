@@ -1649,10 +1649,10 @@ local function questEnter(self)
   GameTooltip:Show()
 end
 
--- a quest's page over the card: yours as in the quest list, else what's known of it
-local function questClick(self)
-  local q, QL = self.quest, ns.QuestList
-  if not QL then return end
+-- a quest's page over the card: yours (log) as in the quest list, else what's known of it (info)
+function D.questPage(log, info)
+  local QL = ns.QuestList
+  if not (QL and D.card) then return end
   -- (the card put away under the page: nothing of it shows through; back, it's there again)
   local back = function()
     D.card:Show()
@@ -1660,11 +1660,17 @@ local function questClick(self)
   end
   D.card:Hide()
   GameTooltip:Hide()
-  if q.log then
-    QL.open(q.log, back)
+  if log then
+    QL.open(log, back)
   else
-    QL.openInfo(QL.questInfo(q.id, q.j), back)
+    QL.openInfo(info, back)
   end
+end
+
+local function questClick(self)
+  local q, QL = self.quest, ns.QuestList
+  if not QL then return end
+  D.questPage(q.log, not q.log and QL.questInfo(q.id, q.j) or nil)
 end
 
 -- how far along a quest in your log is: done, or the objectives done of all

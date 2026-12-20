@@ -3618,6 +3618,117 @@ M.tick(0.6, 2)
 check(#M.errors == 0, "no errors in any zone (" .. #M.errors .. ")")
 
 ---------------------------------------------------------------------------------------------------
+-- a quest just picked up: tracked at once; the map opened soon after opens on it (its page, where to go
+-- and where to hand it in: a grey ? there while the page is open)
+---------------------------------------------------------------------------------------------------
+;(function()
+  local QL = ns.QuestList
+  local wasOpen = ns.UI.frame:IsShown()
+  local savedLog = M.log
+  QUESTS[20] = { name = "Fresh Start", zoneOrSort = 14, questLevel = 7, finishedBy = { { 100 } } }
+  M.log = { { title = "Durotar", isHeader = true }, { title = "Quest One", level = 5, questID = 1 },
+    { title = "Fresh Start", level = 7, questID = 20 } }
+  M.best, M.pos, M.instance = 1411, { 0.5, 0.5 }, false
+  M.fire("QUEST_ACCEPTED", 20)
+  check(M.watched[20] ~= nil, "a quest picked up: tracked at once")
+  M.log[#M.log + 1] = { title = "Second Wind", level = 7, questID = 21 }
+  M.fire("QUEST_ACCEPTED", 4, 21)
+  check(M.watched[21] ~= nil, "the event with its place in the log first (older clients): tracked all the same")
+  M.fire("QUEST_ACCEPTED", 22)
+  check(M.watched[22] == nil, "not in the log yet as the game says so: not yet")
+  M.log[#M.log + 1] = { title = "Late Arrival", level = 7, questID = 22 }
+  M.fire("QUEST_LOG_UPDATE")
+  check(M.watched[22] ~= nil, "there with the log's next change: tracked")
+  Constants = { QuestWatchConsts = { MAX_QUEST_WATCHES = 25 } }
+  C_QuestLog.GetNumQuestWatches = function() return 25 end
+  M.log[#M.log + 1] = { title = "One Too Many", level = 7, questID = 23 }
+  local chat = #M.chat
+  M.fire("QUEST_ACCEPTED", 23)
+  local said = M.chat[chat + 1] or ""
+  check(M.watched[23] == nil and said:find("One Too Many", 1, true) and said:find("25", 1, true),
+    "the game tracking all it can: not tracked, said so: " .. said)
+  C_QuestLog.GetNumQuestWatches, Constants = nil, nil
+  GussoMapAPI.Set("questAutoTrack", false)
+  M.fire("QUEST_ACCEPTED", 23)
+  check(M.watched[23] == nil, "the setting off: not tracked")
+  GussoMapAPI.Set("questAutoTrack", true)
+
+  -- the map opened 5 s after: on it
+  if ns.UI.frame:IsShown() then GussoMap_Toggle() end
+  QL.closeDetail()
+  M.fire("QUEST_ACCEPTED", 20)
+  M.now = M.now + 5
+  GussoMap_Toggle()
+  M.tick(0.05, 3)
+  check(QL.detail == 20 and QL.dpage.shown and ns.UI.panel:IsShown(), "opened 5 s after picking it up: its page")
+  M.tick(0.05, 40)
+  local tm = setAt("questTurnIn")
+  local gx, gy = ns.Geo.toWorld(1411, 0.515, 0.416)
+  local it = tm.items[1]
+  check(#tm.items == 1 and near(it.wx, gx) and near(it.wy, gy) and it.tex == "Interface\\GossipFrame\\IncompleteQuestIcon",
+    "where it's handed in (its taker, Questie's): a grey ? there")
+  check(#tm.active == 1, "the map on it, nothing else known of the quest: in view")
+  local line
+  for _, rw in ipairs(QL.drows) do
+    if rw.shown and type(rw.text.text) == "string" and rw.text.text:find("Turn in to: Innkeeper Grosk", 1, true) then line = rw end
+  end
+  check(line and line.place and near(line.place.wx, gx), "its page: who takes it, and where")
+  ns.View.glide(gx + 300, gy + 300, ns.View.fitWorld() * 6)
+  M.tick(0.05, 40)
+  check(#tm.active == 0, "the map elsewhere: out of view")
+  line.scripts.OnClick(line, "LeftButton")
+  M.tick(0.05, 40)
+  check(#tm.active == 1, "a click on that line: the map there")
+  GameTooltip:SetOwner(view)
+  tm.tip(tm, { it }, GameTooltip)
+  local lines = table.concat(GameTooltip.lines, " | ")
+  check(lines:find("Fresh Start", 1, true) and lines:find("Turn in here: Innkeeper Grosk", 1, true), "its tooltip: the quest, who takes it: " .. lines)
+  QL.closeDetail()
+  M.tick(0.6, 2)
+  check(#tm.items == 0, "the page closed: gone")
+  GussoMap_Toggle()
+  GussoMap_Toggle()
+  M.tick(0.05, 3)
+  check(QL.detail == nil, "opened again: as ever (once only)")
+  -- too late, the setting off, dropped since: as ever
+  GussoMap_Toggle()
+  M.fire("QUEST_ACCEPTED", 20)
+  M.now = M.now + 25
+  GussoMap_Toggle()
+  M.tick(0.05, 3)
+  check(QL.detail == nil, "opened 25 s after: as ever")
+  GussoMap_Toggle()
+  GussoMapAPI.Set("questOpenTaken", false)
+  M.fire("QUEST_ACCEPTED", 20)
+  GussoMap_Toggle()
+  M.tick(0.05, 3)
+  check(QL.detail == nil, "the setting off: as ever")
+  GussoMapAPI.Set("questOpenTaken", true)
+  GussoMap_Toggle()
+  M.fire("QUEST_ACCEPTED", 22)
+  table.remove(M.log)
+  table.remove(M.log)
+  M.fire("QUEST_LOG_UPDATE")
+  GussoMap_Toggle()
+  M.tick(0.05, 3)
+  check(QL.detail == nil and #M.errors == 0, "dropped since: nothing, no error")
+  -- done: no grey ? (Questie's ?, or the game's, there)
+  M.complete[20] = true
+  QL.open(QL.byId(20) or { id = 20 })
+  M.tick(0.6, 2)
+  check(QL.detail == 20 and #tm.items == 0, "done: no grey ?")
+  M.complete[20] = nil
+  QL.closeDetail()
+  M.log, QUESTS[20] = savedLog, nil
+  for id = 20, 23 do M.watched[id] = nil end
+  M.fire("QUEST_LOG_UPDATE")
+  if ns.UI.frame:IsShown() ~= wasOpen then GussoMap_Toggle() end
+  ns.View.fitMap(1411)
+  M.tick(0.6, 2)
+  check(#M.errors == 0, "no errors (" .. #M.errors .. ")")
+end)()
+
+---------------------------------------------------------------------------------------------------
 -- gathering routes: the pick of what GatherMate2 has in the zone, a loop through all those picked (the
 -- nearest each time, mended where it doubles back), on the map and on the minimap round you
 ---------------------------------------------------------------------------------------------------
