@@ -3631,14 +3631,25 @@ check(#M.errors == 0, "no errors in any zone (" .. #M.errors .. ")")
   M.best, M.pos, M.instance = 1411, { 0.5, 0.5 }, false
   M.fire("QUEST_ACCEPTED", 20)
   check(M.watched[20] ~= nil, "a quest picked up: tracked at once")
+  check(QL.nav and QL.nav.id == 20 and QL.nav.game and M.stQuest == 20,
+    "and navigated to, as with Navigate (nothing of it placed yet: the game's own arrow to it)")
   M.log[#M.log + 1] = { title = "Second Wind", level = 7, questID = 21 }
   M.fire("QUEST_ACCEPTED", 4, 21)
-  check(M.watched[21] ~= nil, "the event with its place in the log first (older clients): tracked all the same")
+  check(M.watched[21] ~= nil and QL.nav.id == 21 and M.stQuest == 21,
+    "the event with its place in the log first (older clients): tracked and navigated to all the same")
   M.fire("QUEST_ACCEPTED", 22)
-  check(M.watched[22] == nil, "not in the log yet as the game says so: not yet")
+  check(M.watched[22] == nil and QL.nav.id == 21, "not in the log yet as the game says so: not yet")
   M.log[#M.log + 1] = { title = "Late Arrival", level = 7, questID = 22 }
   M.fire("QUEST_LOG_UPDATE")
-  check(M.watched[22] ~= nil, "there with the log's next change: tracked")
+  check(M.watched[22] ~= nil and QL.nav.id == 22 and M.stQuest == 22, "there with the log's next change: tracked, navigated to")
+  GussoMapAPI.Set("questAutoNav", false)
+  M.fire("QUEST_ACCEPTED", 20)
+  check(QL.nav.id == 22 and M.stQuest == 22, "navigating to them off: the navigation as it was")
+  GussoMapAPI.Set("questAutoNav", true)
+  ns.Locate.running = true
+  M.fire("QUEST_ACCEPTED", 20)
+  ns.Locate.running = false
+  check(QL.nav.id == 22, "while you're being found in a dungeon (the game's arrow in use): not navigated to")
   Constants = { QuestWatchConsts = { MAX_QUEST_WATCHES = 25 } }
   C_QuestLog.GetNumQuestWatches = function() return 25 end
   M.log[#M.log + 1] = { title = "One Too Many", level = 7, questID = 23 }
@@ -3719,6 +3730,7 @@ check(#M.errors == 0, "no errors in any zone (" .. #M.errors .. ")")
   check(QL.detail == 20 and #tm.items == 0, "done: no grey ?")
   M.complete[20] = nil
   QL.closeDetail()
+  QL.stopNav()
   M.log, QUESTS[20] = savedLog, nil
   for id = 20, 23 do M.watched[id] = nil end
   M.fire("QUEST_LOG_UPDATE")

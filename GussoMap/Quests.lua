@@ -809,10 +809,11 @@ function Q.toggleWatch(q)
 end
 
 ---------------------------------------------------------------------------------------------------
--- a quest you've just picked up: tracked at once (the setting), and the map opened soon after opens on
--- it (the setting): its page beside the map, where to go and where to hand it in
+-- a quest you've just picked up: tracked and navigated to at once (the settings), and the map opened soon
+-- after opens on it (the setting): its page beside the map, where to go and where to hand it in
 ---------------------------------------------------------------------------------------------------
 ns.DEFAULTS.questAutoTrack = true
+ns.DEFAULTS.questAutoNav = true
 ns.DEFAULTS.questOpenTaken = true
 Q.TAKEN_FOR = 20   -- s: the map opened this soon after you pick up a quest opens on it
 
@@ -847,12 +848,36 @@ function Q.trackTaken(id)
   return true
 end
 
+-- navigated to, as with Navigate on its page: the game's arrow to where to go, then (followed) to where
+-- you hand it in; false: not in the log yet. Not while you're being found in a dungeon (the game's arrow
+-- in use for that)
+function Q.navTaken(id)
+  local db = ns.db()
+  if not (db and db.questAutoNav) or (ns.Locate and ns.Locate.running) then return true end
+  if not num(call(C_QuestLog.GetLogIndexForQuestID, id)) then return false end
+  Q.read()
+  local q = Q.byId(id)
+  if not q then return false end
+  if not Q.isNav(q) then Q.navigate(q, true) end
+  return true
+end
+
 function Q.taken(a1, a2)
   local id = takenID(a1, a2)
   if not id then return end
   local now = GetTime()
   Q.justTaken = { id = id, at = now }
-  Q.toTrack = not Q.trackTaken(id) and { id = id, at = now } or nil
+  local tracked, navigated = Q.trackTaken(id), Q.navTaken(id)
+  Q.pending = not (tracked and navigated) and { id = id, at = now, tracked = tracked, navigated = navigated } or nil
+end
+
+-- (one picked up not in the log yet when the game said so: as it gets there, a while at most)
+function Q.takenLater()
+  local p = Q.pending
+  if not p then return end
+  p.tracked = p.tracked or Q.trackTaken(p.id)
+  p.navigated = p.navigated or Q.navTaken(p.id)
+  if (p.tracked and p.navigated) or GetTime() - p.at > 10 then Q.pending = nil end
 end
 
 -- the map opened: on the quest just picked up (once), when it's still in your log. In a dungeon, its
@@ -2014,9 +2039,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
   -- (the game guided to flight masters in turn, finding you in a dungeon: none of it ours)
   if event == "SUPER_TRACKING_CHANGED" and ns.Locate and ns.Locate.running then return end
   if event == "QUEST_ACCEPTED" then Q.taken(a1, a2) end
-  -- (one picked up not in the log yet when the game said so: tracked as it gets there, a while at most)
-  local tt = Q.toTrack
-  if tt and event == "QUEST_LOG_UPDATE" and (Q.trackTaken(tt.id) or GetTime() - tt.at > 10) then Q.toTrack = nil end
+  if event == "QUEST_LOG_UPDATE" then Q.takenLater() end
   -- (items come in bursts as the game loads them, and your bags change often: only while the list is open)
   local open = UI.panel and UI.panel:IsShown()
   if (event == "GET_ITEM_INFO_RECEIVED" or event == "BAG_UPDATE_DELAYED") and not open then return end

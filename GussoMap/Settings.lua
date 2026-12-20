@@ -52,6 +52,8 @@ local LIST = {
     "GatherMate2" },
   { "check", "questList", "Quest list beside the map",
     "Your quests by zone. Point at one to light up its icons on the map, click it to go to them. The book in the title bar switches it too." },
+  { "check", "questAutoNav", "Navigate to the quests you pick up",
+    "A quest you pick up is navigated to at once, as with Navigate on its page: the game's arrow to where to go, and to where you hand it in once it's done." },
   { "check", "questAutoTrack", "Track the quests you pick up",
     "A quest you pick up is tracked at once, in the game's tracker and Questie's (no more than the game tracks at a time)." },
   { "check", "questOpenTaken", "Open on a quest you've just picked up",

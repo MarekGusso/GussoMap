@@ -4,7 +4,7 @@ Each version's section is the changelog of its file on CurseForge.
 
 ## 2.17.0
 
-- A quest you pick up is tracked at once – in the game's tracker and Questie's (no more than the game tracks at a time; it says so when it's full). A setting.
+- A quest you pick up is navigated to at once, as with Navigate on its page – the game's arrow to where to go, and to where you hand it in once it's done – and tracked, in the game's tracker and Questie's (no more than the game tracks at a time; it says so when it's full). Both settings.
 - Open the map within 20 seconds of picking up a quest and it opens on that quest: its page beside the map, and the map on where to go and where to hand it in. A setting.
 - A quest's page says who takes it and where, also while it isn't done yet (a click on that line: there on the map), and a grey ? marks the place while the page is open – Questie shows where to hand a quest in only once it's done.
 - Questie's icons are on the map again with Questie 12.21 and later (its new version keeps the list of its map icons to itself, so none of them showed – the ? where a finished quest is handed in among them).
