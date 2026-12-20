@@ -30,9 +30,24 @@ local function module(name)
   if ok and type(m) == "table" then return m end
 end
 
+-- Questie's icons on the world map, every one it has placed (in Blizzard's map's view or not), as an
+-- iterator: since Questie 12.21 its HereBeDragons keeps its table of them to itself and goes round them
+-- for others (EnumerateRegisteredWorldMapIcons); before, that table (worldmapPins). Nothing: neither
 function Q.pins()
   local pins = module("HBDPins")
-  if pins and type(pins.worldmapPins) == "table" then return pins.worldmapPins end
+  if not pins then return end
+  if type(pins.EnumerateRegisteredWorldMapIcons) == "function" then
+    local ok, fn, state, first = pcall(pins.EnumerateRegisteredWorldMapIcons)
+    if ok and type(fn) == "function" then return fn, state, first end
+  end
+  if type(pins.worldmapPins) == "table" then return pairs(pins.worldmapPins) end
+end
+
+-- whether this map shows Questie's icons at all: its setting on, and a way to them (Quests.lua: a
+-- quest's place Questie shows, no marker of the game's there too)
+function Q.reaches()
+  local db = ns.db()
+  return (db and db.questie and Q.pins() ~= nil) and true or false
 end
 
 -- an icon's quest (its id), and the quest's name
@@ -141,8 +156,9 @@ Q.set = Marks.new("questie", { level = 20, minZoom = FROM, hit = 9, ownTip = tru
 local last
 function Q.rebuild(force)
   local db = ns.db()
-  local pins = db and db.questie and Q.pins()
-  if not pins then
+  local each, state, first
+  if db and db.questie then each, state, first = Q.pins() end
+  if not each then
     if last ~= 0 then
       last = 0
       Marks.setItems(Q.set, {})
@@ -150,7 +166,7 @@ function Q.rebuild(force)
     return
   end
   local items, sum = {}, 0
-  for icon in pairs(pins) do
+  for icon in each, state, first do
     if type(icon) == "table" and not icon.hidden and not icon.miniMapIcon and not icon._needsUnload and icon.texture then
       local m, x, y = icon.UiMapID, icon.x, icon.y
       if type(m) == "number" and type(x) == "number" and type(y) == "number" then

@@ -2,6 +2,11 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.16.1
+
+- Questie's icons are on the map again with Questie 12.21 and later (its new version keeps the list of its map icons to itself, so none of them showed – the ? where a finished quest is handed in among them).
+- Where Questie's icons can't be shown (Questie's icons off in the settings, or out of reach), the game's own marker for a quest is shown in their place – a finished quest's ? where it's handed in – instead of nothing.
+
 ## 2.16.0
 
 - Gathering routes: the new button by Find me in the title bar lists what GatherMate2 has in the zone in view (else the one you're in), kind by kind, with how many of each (Mining: Rich Thorium Vein, Heavy Thorium Vein …). Tick what you want to gather there and a loop goes through all of those nodes – the shortest it finds – drawn on the map with their icons, and on the minimap round you as you go (turned with it, where it turns; a setting). Each zone keeps its own pick, and the loop is made anew as GatherMate2 finds more. The menu says how long a round is.

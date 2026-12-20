@@ -552,6 +552,25 @@ check(#setAt("questie").items == 0, "Questie off: its icons gone")
 GussoMapAPI.Set("questie", true)
 M.tick(0.5, 4)
 check(#setAt("questie").items == 2, "and back")
+-- Questie 12.21 on: its HereBeDragons keeps its table of icons to itself, and goes round them for others
+do
+  local old = modules.HBDPins
+  local regs = {}
+  for ic, r in pairs(old.worldmapPins) do regs[ic] = r end
+  modules.HBDPins = { EnumerateRegisteredWorldMapIcons = function() return pairs(regs) end }
+  ns.QuestieIcons.rebuild(true)
+  check(#setAt("questie").items == 2, "Questie 12.21: its two world map icons all the same: " .. #setAt("questie").items)
+  check(ns.QuestieIcons.reaches(), "its icons reached")
+  regs[qIcon2] = nil
+  ns.QuestieIcons.rebuild()
+  check(#setAt("questie").items == 1, "one taken off: gone here too")
+  modules.HBDPins = {}
+  ns.QuestieIcons.rebuild()
+  check(#setAt("questie").items == 0 and not ns.QuestieIcons.reaches(), "neither way to them: none, no error")
+  modules.HBDPins = old
+  ns.QuestieIcons.rebuild(true)
+  check(#setAt("questie").items == 2, "the older Questie's table: both again")
+end
 
 ---------------------------------------------------------------------------------------------------
 -- dungeons
@@ -1265,6 +1284,28 @@ qIcon1.hidden = nil
 M.fire("QUEST_POI_UPDATE")
 M.tick(0.4, 2)
 check(not byQuest()[1], "shown again: Questie's only")
+-- (Questie has its icons, but this map can't reach them, as with Questie 12.21 before: the game's
+-- markers in their place, not nothing at all; so too with Questie's icons off here)
+local pinsWere = modules.HBDPins
+modules.HBDPins = {}
+ns.QuestieIcons.rebuild()
+M.fire("QUEST_POI_UPDATE")
+M.tick(0.4, 2)
+P = byQuest()
+check(P[1] and near(P[1].wx, w1x) and near(P[1].wy, w1y), "Questie's icons out of reach: the game's marker there")
+modules.HBDPins = pinsWere
+ns.QuestieIcons.rebuild()
+M.fire("QUEST_POI_UPDATE")
+M.tick(0.4, 2)
+check(not byQuest()[1], "reached again: Questie's only")
+GussoMapAPI.Set("questie", false)
+M.fire("QUEST_POI_UPDATE")
+M.tick(0.4, 2)
+check(byQuest()[1], "Questie's icons off here: the game's marker")
+GussoMapAPI.Set("questie", true)
+M.fire("QUEST_POI_UPDATE")
+M.tick(0.4, 2)
+check(not byQuest()[1], "on again: Questie's only")
 -- the mouse over it: the quest and what's left to do, its area lit; a click: its page
 local it7 = byQuest()[7]
 ns.View.glide(it7.wx, it7.wy, ns.View.fitWorld() * 4)

@@ -327,10 +327,13 @@ end
 -- on the map: a quest's icons (Questie's), ringed, framed, navigated to
 ---------------------------------------------------------------------------------------------------
 -- { wx, wy, kind ("available", "complete", objectives' ...), m, x, y, size (as drawn here, Questie.lua),
--- hidden (Questie's own: not drawn) }
+-- hidden (not drawn here: Questie's own hidden one, or all of them, this map not showing Questie's:
+-- its setting off, or no way to them, Questie.lua) }
 function Q.icons(id)
   local QM = questieModule("QuestieMap")
   local names = QM and type(QM.questIdFrames) == "table" and QM.questIdFrames[id]
+  local QI = ns.QuestieIcons
+  local reach = not (QI and QI.reaches) or QI.reaches()
   local out = {}
   for _, name in pairs(type(names) == "table" and names or {}) do
     local icon = type(name) == "string" and _G[name]
@@ -340,8 +343,9 @@ function Q.icons(id)
       if wx then
         local w = icon.GetWidth and icon:GetWidth()
         local tex = type(icon.texture) == "table" and icon.texture.GetTexture and icon.texture:GetTexture()
+        local unseen = icon.hidden or icon._needsUnload or not reach
         out[#out + 1] = { wx = wx, wy = wy, kind = type(icon.data) == "table" and icon.data.Type or nil, m = icon.UiMapID, x = x, y = y,
-          size = clamp((type(w) == "number" and w > 0) and w * 1.45 or 18, 14, 28), hidden = (icon.hidden or icon._needsUnload) and true or nil,
+          size = clamp((type(w) == "number" and w > 0) and w * 1.45 or 18, 14, 28), hidden = unseen and true or nil,
           tex = tex }
       end
     end
