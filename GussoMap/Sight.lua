@@ -1276,6 +1276,12 @@ function S.start(key, frames, continent, zmid, zspan, hint)
   local k = L.kept
   if not K.hint and k and k.key == key and now - k.at < KEEP then K.hint = { k.x, k.y, at = k.at } end
   L.kept = nil
+  -- (where you were found last in here, and how far you've gone since: one start to find you from - only
+  -- one: a boss's pull, a portal, aren't in how far you've gone)
+  local last, _, sd = L.lastPlace(key, now, true)
+  if not hint and last and sd and not (K.hint and K.hint.at and RUN * (now - K.hint.at) < sd) then
+    K.hint = { last.x, last.y, at = now, sd = sd }
+  end
   K.t0 = now
   K.logFrames = (db() and db().navLogOn or K.test) and true or false
   scr.at = -10
@@ -1318,7 +1324,11 @@ function S.stop()
     d.navZ = type(d.navZ) == "table" and d.navZ or {}
     d.navZ[tostring(L.key)] = floor(s[3] * 10 + 0.5) / 10
   end
-  if K.found and not K.test then L.kept = { key = L.key, x = s[1], y = s[2], z = s[3], at = GetTime() } end
+  -- (where you were found: kept for the next opening - and, made sure of, for as long as you're in here)
+  if K.found and not K.test then
+    L.kept = { key = L.key, x = s[1], y = s[2], z = s[3], at = GetTime() }
+    if L.state == "found" then L.note(L.key, s[1], s[2], s[3]) end
+  end
   -- (ours let go of, yours given back - unless something else has been guided to meanwhile: left as it is)
   if not K.yielded then
     local kind, id = call(C_SuperTrack.GetSuperTrackedMapPin)

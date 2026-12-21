@@ -2059,9 +2059,19 @@ do
     "how long the marker takes to turn: learnt (a frame), remembered")
   local z = GussoMapDB.navZ and GussoMapDB.navZ["329"]
   check(z and math.abs(z - 130) < 3, ("the dungeon's height you were found at, remembered (%.1f)"):format(z or -1))
-  -- opened again a moment later: from where you were
-  M.now = M.now + 5
+  -- where you were found: kept for as long as you're in here, with how far you've gone since
+  local last = GussoMapDB.navLast
+  check(type(last) == "table" and last.key == 329 and math.abs(last.x - M.inside[1]) < 4 and math.abs(last.y - M.inside[2]) < 4
+    and last.moved == 0, "where you were found: kept, for the next opening")
+  -- opened again a moment later: where you were found shown at once, faded, with how far you may be from it;
+  -- you're found from there
+  M.subzone = "Festival Lane"
+  M.tick(0.1, 50)
   GussoMap_Toggle()
+  M.tick(0.02)
+  check(D.you.shown and D.you.faded and D.you.alpha == 0.45 and D.floorIdx == 1 and D.where.shown
+    and D.where.text.text:find("the faded mark: where you were found 5 s ago)", 1, true),
+    "opened again: where you were found shown at once, faded, till you're found\n" .. tostring(D.where.text.text))
   foundAt = nil
   t0 = M.now
   for _ = 1, 1000 do
@@ -2071,9 +2081,42 @@ do
   end
   check(Loc.mode == "sight" and foundAt and foundAt - t0 < 12, ("opened again: by sight at once, found again in %.1f s"):format(
     foundAt and foundAt - t0 or -1))
+  M.tick(0.02)
+  check(D.you.shown and not D.you.faded and D.you.alpha == 1 and not D.where.shown, "found: your mark as ever")
+  said = {}
+  DEFAULT_CHAT_FRAME.AddMessage = function(_, m) said[#said + 1] = m end
+  SlashCmdList.GUSSOMAP("where")
+  DEFAULT_CHAT_FRAME.AddMessage = add
+  check(table.concat(said, "\n"):find("found last in here", 1, true), "/gmap where: where you were found last, how far you've gone since")
   M.mouselook, M.buttons = false, nil
   f:Hide()
   M.tick(0.02, 3)
+  -- closed, you run 2 s: how far you've gone added up - the next opening's ring that wide, said so
+  M.speed = 7
+  M.tick(0.1, 20)
+  M.speed = 0
+  M.inside[1] = M.inside[1] + 14
+  local gone = GussoMapDB.navLast and GussoMapDB.navLast.moved
+  check(type(gone) == "number" and math.abs(gone - 14) < 1.5, ("closed: how far you've gone, added up (%.1f yards)"):format(gone or -1))
+  GussoMap_Toggle()
+  M.tick(0.02)
+  check(D.you.faded and D.you.halo.shown and D.where.text.text:find("14 yards gone since)", 1, true),
+    "... the next opening: its ring as wide, said so\n" .. tostring(D.where.text.text))
+  f:Hide()
+  M.tick(0.02, 3)
+  -- in another place now (its name another, as through a portal, by a boss's pull): not shown - you may be anywhere
+  M.subzone = "King's Square"
+  GussoMap_Toggle()
+  M.tick(0.02)
+  check(not D.you.shown and not tostring(D.where.text.text):find("faded", 1, true), "in another place now: where you were not shown")
+  f:Hide()
+  M.tick(0.02, 3)
+  M.subzone = nil
+  -- a /reload: kept; a loading screen (out of the dungeon, or into another): forgotten
+  M.fire("PLAYER_ENTERING_WORLD", false, true)
+  check(type(GussoMapDB.navLast) == "table", "a /reload: where you were found kept")
+  M.fire("PLAYER_ENTERING_WORLD")
+  check(GussoMapDB.navLast == nil, "a loading screen: forgotten")
   -- no log kept, when it's not wanted (as at first)
   SlashCmdList.GUSSOMAP("navlog")
   check(not GussoMapDB.navLogOn and GussoMapDB.navLog == nil, "/gmap navlog again: no log kept")

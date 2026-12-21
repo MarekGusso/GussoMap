@@ -1372,6 +1372,13 @@ local WHERE = {
   nomarker = "|cff999999The game shows no navigation marker here: where you are can't be found|r",
   blocked = "|cff999999Forever no longer tells addons where you are in a dungeon (since 1.60.1)|r",
 }
+-- (the faded mark: where you were found last in here, shown till you're found again; its ring: how far
+-- you may be from it, as far as you've gone since)
+local FADED = "  |cff999999(the faded mark: where you were found %s ago%s)|r"
+local function ago(sec)
+  if sec < 90 then return ("%d s"):format(math.max(1, math.floor(sec + 0.5))) end
+  return ("%d min"):format(math.floor(sec / 60 + 0.5))
+end
 local function sayWhere(text)
   local w = D.where
   if w.said == text then return end
@@ -1379,7 +1386,7 @@ local function sayWhere(text)
   w.text:SetText(text or "")
   w:SetWidth(math.max(10, (w.text:GetStringWidth() or 0) + 4))
   w:SetShown(text ~= nil)
-  w:EnableMouse(text ~= nil and text:find("You: ", 1, true) == 1)
+  w:EnableMouse(text ~= nil and (text:find("You: ", 1, true) == 1 or text:find("Where you were: ", 1, true) == 1))
 end
 
 -- each frame while the map's open: the arrow where you are, the map on your floor
@@ -1391,6 +1398,15 @@ function D.locate(now)
     return
   end
   local x, y, z, face = L.get(now)
+  -- (not found yet: where you were found last in here - still on that floor, in that place - at once, faded)
+  local faded, fadedSd, gone
+  if not x and L.lastPlace then
+    local p, since, sd = L.lastPlace(D.inst[1], now)
+    if p then
+      x, y, z, face, faded, fadedSd = p.x, p.y, p.z, nil, since, sd
+      gone = type(p.moved) == "number" and p.moved >= 3 and (", %d yards gone since"):format(math.floor(p.moved + 0.5)) or ""
+    end
+  end
   if not x then
     you:Hide()
     sayWhere(WHERE[L.state])
@@ -1411,10 +1427,10 @@ function D.locate(now)
   if not fr then
     you:Hide()
     local fl = idx and D.floors[idx]
-    sayWhere(fl and ("You: " .. (fl.name or ("floor " .. idx)) .. "  |cff999999(click)|r") or nil)
+    sayWhere(fl and ((faded and "Where you were: " or "You: ") .. (fl.name or ("floor " .. idx)) .. "  |cff999999(click)|r") or nil)
     return
   end
-  sayWhere(nil)
+  sayWhere(faded and ((WHERE[L.state] or "") .. FADED:format(ago(faded), gone)) or nil)
   local tiled = D.floors and D.floors[idx] and D.floors[idx].part
   if tiled and z then D.level(roomHeight(x, y, z)) end
   local u, v = D.toPicture(fr, x, y)
@@ -1434,7 +1450,8 @@ function D.locate(now)
   local px, py = clamp(u, 0, 1) * w, clamp(v, 0, 1) * h
   you:ClearAllPoints()
   you:SetPoint("CENTER", D.art, "TOPLEFT", px, -py)
-  local doubt = L.mode == "sight" and L.doubt()
+  local doubt
+  if faded then doubt = fadedSd elseif L.mode == "sight" then doubt = L.doubt() end
   if doubt and doubt > 5 then
     local u2, v2 = D.toPicture(fr, x + doubt, y)
     local r = math.min(math.abs(v2 - v) * h, 200)
@@ -1461,7 +1478,7 @@ function D.locate(now)
     you.dot:Show()
   end
   -- (a ping as you're found)
-  local since = L.foundAt and now - L.foundAt
+  local since = not faded and L.foundAt and now - L.foundAt
   if since and since < 1.2 then
     local p = since / 1.2
     you.ping:SetSize(16 + 90 * p, 16 + 90 * p)
@@ -1470,6 +1487,8 @@ function D.locate(now)
   else
     you.ping:Hide()
   end
+  you:SetAlpha(faded and 0.45 or 1)
+  you.faded = faded and true or nil
   you:Show()
 end
 
@@ -1484,6 +1503,14 @@ function D.report()
   say(("%s (%d): %s, %d floor(s); the floor by its names: %s"):format(inst and inst[2] or "?", id, kind, floors and #floors or 0,
     tostring(idx)))
   if floors and floors.dj and not floors.tiled then return say("finding you: not on the journal's map (where it lies, nothing says)") end
+  -- (where you were found last in here: how long ago, how far you've gone since, whether you're still there)
+  local p, since
+  if L and L.lastPlace and inst then p, since = L.lastPlace(inst[1], GetTime(), true) end
+  if p then
+    say(("found last in here %s ago, at %.1f, %.1f; since: %s%s"):format(ago(since), p.x, p.y,
+      type(p.moved) == "number" and ("%d yards gone"):format(math.floor(p.moved + 0.5)) or "how far you've gone not known",
+      L.lastPlace(inst[1], GetTime()) and "" or " - on another floor, or in another place, now"))
+  end
   if not (L and L.running) then return say("finding you: off (it runs while the dungeon's map is open)") end
   local i = L.info()
   if i.text then

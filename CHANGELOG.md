@@ -2,6 +2,11 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.18.0
+
+- Inside a dungeon or raid, the map remembers where it last found you, for as long as you stay there (a /reload keeps it too). Open the map again and that place shows at once – a faded mark on its floor, with a faint ring as wide as the distance you've moved since – while it finds you again; your arrow takes over once you're found. The line at the top says how long ago that was and how far you've gone since. If you're on another floor or in a differently named place by then (through a portal, say), the old place isn't shown. `/gmap where` says it too.
+- Finding you again starts from that place, with how far you've moved since (the game's word on your speed while the map was closed), rather than from a guess that grows by running speed and is forgotten after two minutes.
+
 ## 2.17.1
 
 - The Barrow Deeps' two ways in on the world map – from Mount Hyjal and from Winterspring – and Hyjal Summit's on Mount Hyjal: raid icons with their level, as the other raids have; a click opens the raid's map with its bosses. The search finds them too, the Barrow Deeps by both its zones.

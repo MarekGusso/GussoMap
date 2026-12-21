@@ -6,7 +6,9 @@
 -- fast you run). Found in under a second, then many times a second.
 -- It runs while the dungeon's map is open: what the game guided you to is put aside and its guide on the
 -- screen hidden, both back as the map closes. Guided to something else meanwhile (by you, or another
--- addon), it stops measuring and leaves that be. The place found is kept a while, for the next opening.
+-- addon), it stops measuring and leaves that be. The place found is kept a while, for the next opening -
+-- and, while you stay in the dungeon, where you were found last with how far you've gone since (L.lastPlace):
+-- the map opening again shows it at once, and you're found from there.
 -- Flight masters the game won't guide to from there are dropped, and remembered.
 -- Since Forever 1.60.1 (build 71309) the game gives no distance inside: then it goes by sight (Sight.lua: where
 -- the navigation's marker stands on the screen), from then on till a /reload.
@@ -15,6 +17,8 @@
 --   (yards: x north, y west; facing as GetPlayerFacing's, nil while it isn't known) | nil (not found);
 --   Locate.state: "off", "finding", "found", "paused" (the game guides you elsewhere), "none" (no flight
 --   master answers)
+--   Locate.note(key, x, y, z) (found there: kept);  Locate.lastPlace(key, now, any) -> place { x, y, z },
+--   seconds since, yards you may be from it now (nil: not known) | nil
 
 local _, ns = ...
 local plain, call, isSecret = ns.plain, ns.call, ns.isSecret
@@ -630,12 +634,83 @@ function L.stop()
   if L.mode == "sight" then return ns.Sight.stop() end
   if not L.running then return end
   driver:Hide()
-  if found then L.kept = { key = L.key, x = X[1], y = X[2], z = X[3], at = at } end
+  if found then
+    L.kept = { key = L.key, x = X[1], y = X[2], z = X[3], at = at }
+    L.note(L.key, X[1], X[2], X[3])
+  end
   -- (yours given back, unless you've had the game guide you to something else meanwhile)
   giveBack(not yielded and saved or nil)
   guide(true)
   L.running, L.key, L.state, saved, found, yielded = false, nil, "off", nil, false, false
   shown = nil
+end
+
+---------------------------------------------------------------------------------------------------
+-- where you were found last in this dungeon, for as long as you stay in it (a loading screen forgets it, a
+-- /reload doesn't: the saved variables), with how far you've gone since by the game's word on your speed
+-- (false: it didn't say) and the floor and the place's name there then: the map opening again shows it at
+-- once, till you're found, and you're found from there
+---------------------------------------------------------------------------------------------------
+local mover = CreateFrame("Frame")
+mover:Hide()
+local movedAt, nextMove = nil, 0
+local function here()
+  return plain(call(C_Map and C_Map.GetBestMapForUnit, "player")), plain(call(GetSubZoneText))
+end
+function L.note(key, x, y, z)
+  local d = db()
+  if not (d and key and x and y) then return end
+  local function r(v) return v and math.floor(v * 10 + 0.5) / 10 end
+  local best, sub = here()
+  d.navLast = { key = key, x = r(x), y = r(y), z = r(z), at = GetTime(), moved = 0, best = best, sub = sub ~= "" and sub or nil }
+  movedAt = GetTime()
+  mover:Show()
+end
+-- (how far you go: added up as you go, a tenth of a second at a time)
+mover:SetScript("OnUpdate", function()
+  local now = GetTime()
+  if now < nextMove then return end
+  nextMove = now + 0.1
+  local d = db()
+  local p = d and d.navLast
+  if type(p) ~= "table" then return mover:Hide() end
+  local dt = now - (movedAt or now)
+  movedAt = now
+  if dt <= 0 or type(p.moved) ~= "number" then return end
+  local spd = plain(call(GetUnitSpeed, "player"))
+  if type(spd) ~= "number" then
+    p.moved = false
+  else
+    p.moved = p.moved + (dt > 2 and RUN or spd) * dt   -- (a long hitch: as far as you could have run)
+  end
+end)
+mover:RegisterEvent("PLAYER_ENTERING_WORLD")
+mover:SetScript("OnEvent", function(_, _, _, reload)
+  local d = db()
+  if not d then return end
+  if reload and type(d.navLast) == "table" then
+    movedAt = GetTime()
+    mover:Show()
+  else
+    d.navLast = nil
+  end
+end)
+-- where you were found last in this dungeon (key), how long ago, how far you may be from it now (5 yards
+-- and as far as you've gone since; the game not saying your speed: as far as you could have run, a while
+-- only). Unless `any`: only while you're on the floor, in the place, the game named then - still about there
+function L.lastPlace(key, now, any)
+  local d = db()
+  local p = d and d.navLast
+  if type(p) ~= "table" or p.key ~= key or type(p.x) ~= "number" or type(p.at) ~= "number" then return end
+  now = now or GetTime()
+  local ago = now - p.at
+  if ago < 0 then return end
+  if not any then
+    local best, sub = here()
+    if (p.best and best and best ~= p.best) or (p.sub and sub and sub ~= "" and sub ~= p.sub) then return end
+  end
+  local sd = type(p.moved) == "number" and 5 + 1.2 * p.moved or (ago < KEEP and 5 + RUN * ago or nil)
+  return p, ago, sd
 end
 
 -- where you are now: the filter's place carried on by your speed (half a second at most), eased into
