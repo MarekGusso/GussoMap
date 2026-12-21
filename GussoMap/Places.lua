@@ -164,6 +164,30 @@ end
 ---------------------------------------------------------------------------------------------------
 local Dg = {}
 
+-- entrances OpenMap's tables don't have (WoW Forever's new raids), on their zones' maps where Leatrix Maps'
+-- icons have them; a raid entered from two zones has both. Put in OpenMap's list (unless it has that raid on
+-- that map already), so the rest of Gusso Map has them too: the search, the quests' way to a dungeon
+local MORE_ENTRANCES = {
+  { nil, 0.898, 0.327, { { 2981, "Hyjal Summit", true, 60, 60 } }, map = 2482 },       -- Mount Hyjal
+  { nil, 0.689, 0.625, { { 3052, "The Barrow Deeps", true, 60, 60 } }, map = 2482 },   -- Mount Hyjal
+  { nil, 0.498, 0.472, { { 3052, "The Barrow Deeps", true, 60, 60 } }, map = 1452 },   -- Winterspring
+}
+P.MORE_ENTRANCES = MORE_ENTRANCES
+do
+  local places = ns.MapPlaces
+  if places and type(places.instances) == "table" then
+    for _, add in ipairs(MORE_ENTRANCES) do
+      local have = false
+      for _, e in ipairs(places.instances) do
+        for _, inst in ipairs(type(e[4]) == "table" and e[4] or {}) do
+          if inst[1] == add[4][1][1] and e.map == add.map then have = true end
+        end
+      end
+      if not have then places.instances[#places.instances + 1] = add end
+    end
+  end
+end
+
 -- an entrance's levels: its dungeons' (a raid's only where it's all raids), and whether it's raids
 local function entranceLevels(list)
   local raid = true

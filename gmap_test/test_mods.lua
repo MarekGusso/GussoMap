@@ -585,6 +585,36 @@ end
 check(rfc and rfc.label == "13-18" and rfc.atlas == "dungeon", "Ragefire Chasm: its levels under it")
 check(rfc and rfc.under.g < 0.6 and rfc.under.r < 0.6, "in grey-green: far below a 54")
 check(dm and #dm.list == 3, "Dire Maul: one entrance, three wings")
+-- the new raids' entrances, which OpenMap's tables don't have: the Barrow Deeps from Mount Hyjal and from
+-- Winterspring, Hyjal Summit from Mount Hyjal - raids, level 60
+do
+  local found = {}
+  for _, it in ipairs(dsets.items) do
+    local i = it.list[1]
+    for _, z in ipairs({ { 3052, 1452, 0.498, 0.472 }, { 3052, 2482, 0.689, 0.625 }, { 2981, 2482, 0.898, 0.327 } }) do
+      local wx, wy = ns.Geo.toWorld(z[2], z[3], z[4])
+      if i[1] == z[1] and near(it.wx, wx) and near(it.wy, wy) then found[#found + 1] = it end
+    end
+  end
+  check(#found == 3, "the Barrow Deeps from Winterspring and Mount Hyjal, Hyjal Summit: their entrances (" .. #found .. ")")
+  local ok = true
+  for _, it in ipairs(found) do
+    if not (it.atlas == "raid" and it.label == "60" and #it.list == 1) then ok = false end
+  end
+  check(ok, "... raids, level 60, one instance each")
+  local n = 0
+  for _, e in ipairs(ns.MapPlaces.instances) do
+    for _, i in ipairs(e[4]) do if i[1] == 3052 then n = n + 1 end end
+  end
+  check(n == 2, "the Barrow Deeps: two entrances in the places' list, so the search and the quests have both (" .. n .. ")")
+  local names = {}
+  for _, r in ipairs(ns.Search.find("barrow")) do names[#names + 1] = r.name end
+  table.sort(names)
+  check(table.concat(names, "|") == "The Barrow Deeps (Mount Hyjal)|The Barrow Deeps (Winterspring)",
+    "the search: both ways into the Barrow Deeps, by their zones (" .. table.concat(names, "|") .. ")")
+  local hs = ns.Search.find("hyjal summit")
+  check(#hs == 1 and hs[1].name == "Hyjal Summit" and hs[1].kind == "raid", "Hyjal Summit: one way in, its name alone")
+end
 local D = ns.Dungeon
 dsets.click(dsets, rfc)
 check(D.frame and D.frame:IsShown() and ns.Map.away, "a click: the dungeon's map, over the world")
@@ -2581,17 +2611,17 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
--- a raid of Forever's own out after the places' list (Hyjal Summit): its map of tiles knows it; where
--- its entrance is, nothing says - the flight masters of both continents tried, the one the game guides
--- to from there kept
+-- a raid of Forever's own out after the places' list (Hyjal Summit): its map of tiles knows it; its
+-- entrance is Gusso Map's own, on Mount Hyjal's map, with no continent - the flight masters of both
+-- continents tried, the one the game guides to from there kept
 do
   local Loc = ns.Locate
   local TM = ns.DungeonTiles[2981]
-  local known = false
+  local cont = "none"
   for _, e in ipairs(ns.MapPlaces.instances) do
-    for _, i in ipairs(e[4]) do if i[1] == 2981 then known = true end end
+    for _, i in ipairs(e[4]) do if i[1] == 2981 then cont = e[1] end end
   end
-  check(TM and TM.n == "Hyjal Summit" and TM.raid and not known, "Hyjal Summit: in the maps of tiles, not in the places' list")
+  check(TM and TM.n == "Hyjal Summit" and TM.raid and cont == nil, "Hyjal Summit: in the maps of tiles; its entrance on a zone's map, its continent not said")
   M.taxi, M.facing, M.speed = ns.TaxiSpots, nil, 0
   M.routeCont = 1
   M.instance, M.instanceKind, M.instanceID = true, "raid", 2981

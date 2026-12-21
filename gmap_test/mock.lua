@@ -180,6 +180,8 @@ M.maps = {
   [1411] = { name = "Durotar", type = 3, parent = 1414, rect = { 0.33, 0.37, 0.45, 0.58 }, art = 1194 },
   [1413] = { name = "The Barrens", type = 3, parent = 1414, rect = { 0.25, 0.33, 0.45, 0.75 }, art = 1202 },
   [1454] = { name = "Orgrimmar", type = 3, parent = 1414, rect = { 0.335, 0.349, 0.445, 0.466 }, art = 19999, city = true },
+  [1452] = { name = "Winterspring", type = 3, parent = 1414, rect = { 0.28, 0.34, 0.12, 0.20 }, art = 1452 },
+  [2482] = { name = "Mount Hyjal", type = 3, parent = 1414, rect = { 0.21, 0.27, 0.13, 0.21 }, art = 2482 },
   [1429] = { name = "Elwynn Forest", type = 3, parent = 1415, rect = { 0.70, 0.74, 0.70, 0.76 }, art = 1228 },
   [1453] = { name = "Stormwind City", type = 3, parent = 1415, rect = { 0.703, 0.713, 0.69, 0.705 }, art = 19998, city = true },
   [2000] = { name = "Ragefire Chasm", type = 4, parent = 1454 },

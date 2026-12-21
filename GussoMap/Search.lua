@@ -35,11 +35,16 @@ function F.index()
     if n then add({ name = n, kind = z.city and "city" or "zone", map = id }) end
   end
   local places = ns.MapPlaces
+  local ways = {}   -- (an instance entered from more than one zone: each way in by its zone's name)
+  for _, e in ipairs(places and places.instances or {}) do
+    for _, inst in ipairs(e[4]) do ways[inst[2]] = (ways[inst[2]] or 0) + 1 end
+  end
   for _, e in ipairs(places and places.instances or {}) do
     local wx, wy = ns.Places.entrancePoint(e)
     if wx then
       for _, inst in ipairs(e[4]) do
-        add({ name = inst[2], kind = inst[3] and "raid" or "dungeon", wx = wx, wy = wy, inst = inst })
+        local zone = ways[inst[2]] > 1 and e.map and Geo.name(e.map)
+        add({ name = inst[2] .. (zone and (" (" .. zone .. ")") or ""), kind = inst[3] and "raid" or "dungeon", wx = wx, wy = wy, inst = inst })
       end
     end
   end

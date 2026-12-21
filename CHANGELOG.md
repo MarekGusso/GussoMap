@@ -2,6 +2,10 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.17.1
+
+- The Barrow Deeps' two ways in on the world map – from Mount Hyjal and from Winterspring – and Hyjal Summit's on Mount Hyjal: raid icons with their level, as the other raids have; a click opens the raid's map with its bosses. The search finds them too, the Barrow Deeps by both its zones.
+
 ## 2.17.0
 
 - A quest you pick up is navigated to at once, as with Navigate on its page – the game's arrow to where to go, and to where you hand it in once it's done – and tracked, in the game's tracker and Questie's (no more than the game tracks at a time; it says so when it's full). Both settings.
