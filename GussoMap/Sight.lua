@@ -89,17 +89,19 @@ local STAND = 14         -- ... from the ground's, where that's known (RaidMaps.
 local KEEP, RUN = 120, 7 -- seconds a place found is kept for the next opening; yards a second you may run
 local SNAP = 25          -- yards: a jump this big is shown at once, a smaller one eased into
 local EASE, EASE_TURN = 0.12, 0.1
-local BURST = 4          -- followed with the map closed, and found: this many flight masters read one after another (two at
-                         -- least while the camera stands still say where you are), then the next one's marker held: the
-                         -- game's guide turned a few times a second on the whole (whatever else heeds it has less to do)
-local HOLD, HOLD_MAX = 0.6, 1.2   -- ... held so many seconds, and till the camera stands still a moment; at most
-local HOLD_OFF = 0.15    -- ... one that's to a side, or in a corner
-local SETTLE_FOR = 0.7   -- seconds after you've stopped (and the camera) the markers are read as fast as ever: then, found
-                         -- well, none is till something stirs
-local DOUBT = 6          -- yards: less sure than this, as fast as ever
-local LOOK = 0.2         -- seconds between looks, meanwhile, whether the marker still stands where it stood
-local GRACE = 1          -- seconds what the game was turned to elsewhere has to stand, before following goes on
-local NOTE = 2           -- seconds between notes of where you're found (followed): kept for a /reload
+local QUIET = {   -- followed with the map closed:
+  burst = 4,       -- found: this many flight masters read one after another (two at least while the camera stands still
+                   -- say where you are), then the next one's marker held: the game's guide turned a few times a second
+                   -- on the whole (whatever else heeds it has less to do)
+  hold = 0.6, most = 1.2,   -- ... held so many seconds, and till the camera stands still a moment; at most
+  off = 0.15,      -- ... one that's to a side, or in a corner
+  settle = 0.7,    -- seconds after you've stopped (and the camera) the markers are read as fast as ever: then, found
+                   -- well, none is till something stirs
+  doubt = 6,       -- yards: less sure than this, as fast as ever
+  look = 0.2,      -- seconds between looks, meanwhile, whether the marker still stands where it stood
+  grace = 1,       -- seconds what the game was turned to elsewhere has to stand, before following goes on
+  note = 2,        -- seconds between notes of where you're found (followed): kept for a /reload
+}
 local LOG_MAX = 20000    -- lines of the log kept (a few minutes')
 -- markers behind the camera: how far from the bottom edge's middle, a radian from straight behind - as
 -- measured, screens this wide (768 high: 3440 x 1440)
@@ -943,13 +945,15 @@ end
 -- way that sees the first marker where it was; every marker after into all of them. The one that fits
 -- best, sure enough and the others far worse (or gone the same way), is you
 ---------------------------------------------------------------------------------------------------
-local HYPS = 150          -- filters at most
-local JUDGE = 50          -- yards: a filter's markers count against it once it's this sure where you are
-local BAD = 6             -- (squared sigmas a marker, on the whole) a filter fitting worse is let go of
-local AHEAD = 1.5         -- ... the best better than this than any other elsewhere, all of them sure: it's you
-local WELL = 1.5          -- (squared sigmas a marker) ... and fitting better than this itself
-local RECENT = 1          -- seconds: a filter's fit is its markers' of about this long ago on
-local SETTLED = 0.6       -- seconds at least of the filters before one is taken
+local HYPS = {
+  most = 150,       -- filters at most
+  judge = 50,       -- yards: a filter's markers count against it once it's this sure where you are
+  bad = 6,          -- (squared sigmas a marker, on the whole) a filter fitting worse is let go of
+  ahead = 1.5,      -- ... the best better than this than any other elsewhere, all of them sure: it's you
+  well = 1.5,       -- (squared sigmas a marker) ... and fitting better than this itself
+  recent = 1,       -- seconds: a filter's fit is its markers' of about this long ago on
+  settled = 0.6,    -- seconds at least of the filters before one is taken
+}
 
 T_.fitFrom, T_.fixList, T_.normal, T_.newFilter = fitFrom, fixList, normal, newFilter
 
@@ -1144,8 +1148,8 @@ local function spots(r, now)
     local w, h = a[3] - a[1], a[4] - a[2]
     all, most = all + (a.room or w * h), max(most, w, h)
   end
-  local g = max(50, min(150, most / 6), sqrt(all / HYPS))
-  if parts[1].ground then g = max(40, sqrt(all / HYPS)) end
+  local g = max(50, min(150, most / 6), sqrt(all / HYPS.most))
+  if parts[1].ground then g = max(40, sqrt(all / HYPS.most)) end
   local list = {}
   -- (from a marker behind the camera: its way from straight behind, the camera's tilt not known)
   local behind = r.cl
@@ -1201,7 +1205,7 @@ local function sift(now)
   for _, f in ipairs(list) do
     local s = f.s
     local out = not within(s[1], s[2], 150)
-    if not out and not ((f.n or 0) >= 3 and fitOf(f) > BAD) then
+    if not out and not ((f.n or 0) >= 3 and fitOf(f) > HYPS.bad) then
       local dup = false
       local df = doubtOf(f)
       for _, g in ipairs(keep) do
@@ -1220,10 +1224,10 @@ local function sift(now)
     K.hyps = nil
     return
   end
-  if (best.n or 0) < 3 or now - (K.hypsAt or now) < SETTLED then return end
+  if (best.n or 0) < 3 or now - (K.hypsAt or now) < HYPS.settled then return end
   local sure, fit = doubtOf(best), fitOf(best)
   K.only = K.areas[1].ground ~= nil
-  if best.good < 6 or sure >= FIRM * farther(best.s) or fit >= WELL or K.judges then return end
+  if best.good < 6 or sure >= FIRM * farther(best.s) or fit >= HYPS.well or K.judges then return end
   if not K.turning and not K.moving and now - (K.turnAt or -10) < 0.6 then return end
   -- (the ground of the dungeon known, no marker seen on the screen since: places higher and lower on it fit as well -
   -- left to the fit of them all at once, which looks for those)
@@ -1242,7 +1246,7 @@ local function sift(now)
     local judged = (g.n or 0) >= 3
     -- (another one still narrowing down, a while yet: not taken)
     if not judged and now - (K.hypsAt or now) < 4 then return end
-    if judged and fitOf(g) < fit + AHEAD then return end
+    if judged and fitOf(g) < fit + HYPS.ahead then return end
   end
   -- (so for a while, by a few more markers; a good while, where it's nowhere near where you were last, or came in)
   local hold, hints = 0.4, K.hint and { K.hint } or K.doors
@@ -1648,8 +1652,8 @@ local function use(t, x, y, cl, now)
         end
         -- (counted once it's narrowed down: a filter still finding its way isn't judged by it)
         -- (its fit lately: what it got wrong as it found its way fades)
-        if doubtOf(f) < JUDGE then
-          local a = exp(-(now - (f.scoreAt or now)) / RECENT)
+        if doubtOf(f) < HYPS.judge then
+          local a = exp(-(now - (f.scoreAt or now)) / HYPS.recent)
           f.score, f.n, f.scoreAt = f.score * a + min(m, GATE) / PER, (f.n or 0) * a + 1 / PER, now
         end
       end
@@ -1959,7 +1963,7 @@ local function step(now)
     local sig = fmt("%s:%s:%s:%s", tostring(kind), tostring(id), tostring(plain(call(C_SuperTrack.GetSuperTrackedQuestID))),
       tostring(plain(call(C_SuperTrack.IsSuperTrackingUserWaypoint))))
     if sig ~= K.sig or (not L.watching and elsewhere()) then K.sig, K.sigAt = sig, now end
-    if now - K.sigAt >= GRACE then resume(now) end
+    if now - K.sigAt >= QUIET.grace then resume(now) end
     return
   end
   if L.follow and not L.watching and now >= (K.elseAt or 0) then
@@ -1973,7 +1977,7 @@ local function step(now)
     local r = K.rest
     local wake = L.watching or r.wake or stirring()
     if not wake and now >= r.next then
-      r.next = now + LOOK
+      r.next = now + QUIET.look
       local x, y = marker()
       local kind, id = pinNow()
       wake = not (kind == TAXI and K.cur and id == K.cur.id) or not x or abs(x - r.x) + abs(y - r.y) > 1.5
@@ -2146,7 +2150,7 @@ local function step(now)
   standing(now)
   -- (followed: where you're found noted now and then - kept over a /reload, the map opening shows it at once)
   if L.follow and L.state == "found" and now >= (K.noteAt or 0) then
-    K.noteAt = now + NOTE
+    K.noteAt = now + QUIET.note
     local s = K.f.s
     L.note(L.key, s[1], s[2], s[3])
   end
@@ -2158,7 +2162,7 @@ local function step(now)
   end
   -- (the first place made sure of, you and the camera standing still a while: a door, most likely - Locate.door)
   if K.found and not K.door and L.state == "found" and not K.test and not K.jump and doubtOf(K.f) < 5
-    and now - max(K.turnAt or -10, K.moveAt or -10) >= (L.watching and 1.5 or SETTLE_FOR - 0.05) then
+    and now - max(K.turnAt or -10, K.moveAt or -10) >= (L.watching and 1.5 or QUIET.settle - 0.05) then
     K.door = true
     local s = K.f.s
     L.door(L.key, now, s[1], s[2], s[3], K.went + RUN * max(0, K.t0 - (L.cameIn or 0) - 1.5))
@@ -2175,20 +2179,20 @@ local function step(now)
   local quiet = L.follow and not L.watching and L.state == "found" and not slow
   if quiet then
     local stood = now - max(K.turnAt or -10, K.moveAt or -10)
-    if stood > 0 and stood < SETTLE_FOR or doubtOf(K.f) > DOUBT or K.doubts > 0 or K.jump or K.f.P[I(3, 3)] > 900
+    if stood > 0 and stood < QUIET.settle or doubtOf(K.f) > QUIET.doubt or K.doubts > 0 or K.jump or K.f.P[I(3, 3)] > 900
       or K.f.P[I(6, 6)] > 0.01 then K.swift = max(K.swift or 0, now + 0.3) end
-    if stood >= SETTLE_FOR and now >= (K.swift or 0) and K.calm and not useless and K.arrived then
-      K.rest = { x = x, y = y, next = now + LOOK }
+    if stood >= QUIET.settle and now >= (K.swift or 0) and K.calm and not useless and K.arrived then
+      K.rest = { x = x, y = y, next = now + QUIET.look }
       return
     end
     if now < (K.swift or 0) then quiet = false end
   end
   if quiet and (K.burst or 0) <= 0 then
     local held = now - (K.burstAt or 0)
-    if held >= HOLD_MAX or (held >= HOLD and K.calm) then
-      K.burst = BURST - 1
+    if held >= QUIET.most or (held >= QUIET.hold and K.calm) then
+      K.burst = QUIET.burst - 1
       nextOne(now)
-    elseif useless and now - K.arrivedAt >= HOLD_OFF then
+    elseif useless and now - K.arrivedAt >= QUIET.off then
       nextOne(now)
     end
   elseif useless or (K.samples >= 2 and now - K.arrivedAt >= (slow and 0.12 or DWELL)) then
