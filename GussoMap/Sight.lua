@@ -83,6 +83,7 @@ local SLIDE = 0.2        -- going, not quite the way nor as fast as said (walls 
                          -- speed's square a second, on where you may be
 local SHIFT = 12         -- (squared sigmas) a marker this far off, the camera thought still: it had turned a step
 local HEIGHT = 400       -- yards your height may be from the flight masters', where the dungeon's isn't known
+local UNSURE = 9         -- yards: found less surely than this, other places that may fit better are looked for too
 local STAND = 14         -- ... from the ground's, where that's known (RaidMaps.lua): a cell's ground isn't flat, there's
                          -- a roof or a bridge over it
 local KEEP, RUN = 120, 7 -- seconds a place found is kept for the next opening; yards a second you may run
@@ -625,10 +626,10 @@ local function areaOf(x, y, z)
   return best
 end
 -- (in a part far from the flight masters, all of them one way from it: where you are can't be told as surely; on ground
--- that's known, it's mostly surer than it's thought)
+-- that's known, nowhere else on it fitting (K.only), it's mostly surer than it's thought)
 local function farther(q)
   local m = K.mid2
-  return m and (q[1] - m[1]) ^ 2 + (q[2] - m[2]) ^ 2 < 1500 * 1500 and 2 or K.areas[1].ground and 1.4 or 1
+  return m and (q[1] - m[1]) ^ 2 + (q[2] - m[2]) ^ 2 < 1500 * 1500 and 2 or K.only and 1.4 or 1
 end
 -- the parts to look in: those that have the game's name for the place (a while: it may be wrong; always: whenever);
 -- else all
@@ -903,9 +904,14 @@ local function fix(now)
       end
     end
   end
+  now = GetTime()
+  -- (it fits a good deal worse than another place: not at once)
+  if near and best and near.cost > best.cost + 6 then
+    K.nearAt = K.nearAt and now - K.nearAt < 4 and K.nearAt or now
+    if now - K.nearAt < 1.5 then near = nil end
+  end
   local got = near or best
   if not got then K.judges = false return end
-  now = GetTime()
   local fit = sqrt(got.cost / got.n)
   -- (the markers since the camera stood still fit you somewhere: the filters finding you aren't taken
   -- meanwhile - this is surer, all of them at once. Where it is, roughly, kept a while: a filter taken
@@ -916,6 +922,7 @@ local function fix(now)
   local alone = near ~= nil or not second or second.cost > best.cost * 2 + 12
   S.log(fmt("F,%.3f,%d,%d,%.2f,%.1f,%s,%.1f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #list, seen, fit, doubt, near and "h" or alone and "1" or "0",
     got.q[1], got.q[2], got.q[3], got.q[4], got.q[5]))
+  K.only = not near and alone and K.areas[1].ground ~= nil
   if fit > FIT or doubt > FIRM * farther(got.q) or not alone then return end
   if seen == 0 and not near then
     if now < (K.nextProbe or 0) then return end
@@ -923,7 +930,7 @@ local function fix(now)
     if another(got, list, rows_) then return end
     now = GetTime()
   end
-  K.f = carried(got.q, got.cov, was, now)
+  K.f, K.only, K.rival = carried(got.q, got.cov, was, now), not near and K.areas[1].ground ~= nil, nil
   heedName(got.q, now)
   -- (made sure of a moment, where the dungeon has other parts it could be)
   if #K.areas > 1 then K.suspect, K.swift = now + 3, max(K.swift or 0, now + 3) end
@@ -1057,22 +1064,55 @@ local function check(now)
   -- (the game's name for the place says you're in another part of the dungeon than you're thought to be: looked for
   -- there, and believed if they fit you there too)
   local parts, here, named = partsNow(now, true), areaOf(here0[1], here0[2], here0[3]), namedOff(here0, now)
+  -- (they fit you here, but where that is isn't sure yet: does another place fit them better, time and again?)
+  local rival = false
   if not named then
     -- (they do: nothing more to look for)
     if cost <= 2.5 * (left or n) then
       K.astray = nil
       if n >= 10 then K.suspect = nil end
+      if near < UNSURE + 6 then K.rival = nil return end
+      if n < 9 or now < (K.nextRival or 0) or #K.areas < 2 then return end
+      rival, K.nextRival = true, now + 1
+    elseif cost <= 4 * (left or n) + 6 then
       return
     end
-    if cost <= 4 * (left or n) + 6 then return end
     if cost > 8 * (left or n) + 20 then K.astray = (K.astray or 0) + 1 end
-    K.suspect, K.swift = max(K.suspect or 0, now + 2), max(K.swift or 0, now + 2)
+    if not rival then K.suspect, K.swift = max(K.suspect or 0, now + 2), max(K.swift or 0, now + 2) end
   end
   local so = {}
   here0.area = here
   for _, p in ipairs(startsFrom(named and {} or { here0 }, named and parts or partsNow(now))) do tryFrom(p, list, n, first, so) end
   local best, second = so.best, so.second
-  local sure = best and best.cost <= 3 * best.n + 6 and (named or cost >= best.cost * 3 + 25)
+  if rival then
+    if not best then return end
+    -- (how much worse they fit here than wherever they fit best - more than a place that's right would, as they're
+    -- read - from one stand of the camera to the next: here it isn't)
+    local ag, over = K.against, (cost - best.cost) / max(1, best.cost / best.n) - 4
+    if not ag then ag = { 0, 0, was.turn } end
+    if ag[3] ~= was.turn then ag[1], ag[2], ag[3] = max(0, ag[1] + ag[2]), -2, was.turn end
+    ag[2] = max(ag[2], over)
+    K.against = ag
+    if ag[1] + ag[2] > 12 then return lose(GetTime(), "rival") end
+    local q = best.q
+    local off = sqrt((q[1] - here0[1]) ^ 2 + (q[2] - here0[2]) ^ 2)
+    if off < 30 or cost < best.cost + 5 or best.cost > 2 * best.n or sqrt(max(best.cov[1], best.cov[2])) > 80
+      or second and second.cost < best.cost + 5 or seen == 0 and another(best, list, n) then
+      if off < 30 then K.rival, K.only = nil, true end
+      return
+    end
+    -- (the same one again, the camera turned since: that much more for it)
+    local r = K.rival
+    local sum = min(cost - best.cost, 25)
+    if r and (r[1] - q[1]) ^ 2 + (r[2] - q[2]) ^ 2 < 80 * 80 and GetTime() - r[4] < 20 then
+      sum = r[5] == was.turn and max(sum, r[3]) or sum + r[3]
+    end
+    now = GetTime()
+    K.rival = { q[1], q[2], sum, now, was.turn }
+    if sum < 14 or (K.turnAt or 0) ~= was.turn and now - was.at > 1 then return end
+    K.rival = nil
+  end
+  local sure = rival or best and best.cost <= 3 * best.n + 6 and (named or cost >= best.cost * 3 + 25)
     and sqrt(max(best.cov[1], best.cov[2])) <= FIRM * farther(best.q) and not (second and second.cost < best.cost * 2 + 12)
     and not (seen == 0 and another(best, list, n))
   now = GetTime()
@@ -1086,7 +1126,7 @@ local function check(now)
   local q = best.q
   S.log(fmt("J,%.3f,%d,%.1f,%.1f,%.1f,%.1f,%.1f", now - K.t0, #list, cost, best.cost, q[1], q[2], q[3]))
   K.f = carried(q, best.cov, was, now)
-  K.good, K.doubts, K.fixedAt, K.suspect, K.jump, K.odd, K.astray = #list, 0, now, nil, nil, nil, nil
+  K.good, K.doubts, K.fixedAt, K.suspect, K.jump, K.odd, K.astray, K.only, K.against = #list, 0, now, nil, nil, nil, nil, K.areas[1].ground ~= nil, nil
   K.recent = {}
 end
 function S.suspect(for_)
@@ -1182,6 +1222,7 @@ local function sift(now)
   end
   if (best.n or 0) < 3 or now - (K.hypsAt or now) < SETTLED then return end
   local sure, fit = doubtOf(best), fitOf(best)
+  K.only = K.areas[1].ground ~= nil
   if best.good < 6 or sure >= FIRM * farther(best.s) or fit >= WELL or K.judges then return end
   if not K.turning and not K.moving and now - (K.turnAt or -10) < 0.6 then return end
   -- (the ground of the dungeon known, no marker seen on the screen since: places higher and lower on it fit as well -
@@ -1222,7 +1263,7 @@ local function sift(now)
   K.f, K.found, K.good, K.doubts, K.fixedAt, K.hyps, K.best, K.work = best, true, best.good, 0, now, nil, nil, nil
   heedName(best.s, now)
   if #K.areas > 1 then K.suspect, K.swift = now + 3, max(K.swift or 0, now + 3) end
-  K.hint, K.doors, K.lead = nil, nil, nil
+  K.hint, K.doors, K.lead, K.rival = nil, nil, nil, nil
   local s = best.s
   S.log(fmt("M,%.3f,%d,%.2f,%.2f,%.1f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #keep, fit, keep[2] and fitOf(keep[2]) or -1, sure,
     s[1], s[2], s[6], s[8]))
@@ -1553,12 +1594,12 @@ end
 -- you lost: found again from scratch - near where you were thought to be, first
 function lose(now, why)
   local s = K.f.s
-  K.found, K.doubts, K.hyps, K.best, K.astray, K.suspect, K.work, K.highSince = false, 0, nil, nil, nil, nil, nil, nil
+  K.found, K.doubts, K.hyps, K.best, K.astray, K.suspect, K.work, K.highSince, K.against = false, 0, nil, nil, nil, nil, nil, nil, nil
   -- (its markers not believed: it's where you are, too, that's in doubt)
   K.doors = nil
   K.hint = { s[1], s[2], z = why ~= "lost" and K.f.P[I(3, 3)] < 400 and s[3] or nil, at = now, went = K.went,
     sd = min(max(doubtOf(K.f), why == "lost" and 60 or 15), 200) }
-  if why == "name" then K.hint = nil end
+  if why == "name" or why == "rival" then K.hint = nil end
   L.state, K.findingAt, K.offSince = "finding", now, nil
   S.log(fmt("X,%.3f,%s", now - K.t0, why))
 end
@@ -1883,7 +1924,8 @@ local function searches(now)
     if K.found then refix(now) else begin(fix, now) end
   end
   if K.found and now > (K.suspect or 0) then K.suspect = nil end
-  if K.found and K.suspect and not K.work and now >= (K.nextLook or 0) and still >= 0.2 then begin(check, now) end
+  if K.found and not K.work and still >= 0.2 and now >= (K.nextLook or 0)
+    and (K.suspect or #K.areas > 1 and doubtOf(K.f) > UNSURE and now >= (K.nextRival or 0)) then begin(check, now) end
 end
 
 local function dropping(now, gone)
@@ -2234,6 +2276,7 @@ function S.start(key, frames, continent, zmid, zspan, hint)
   K.rest, K.retryAt, K.noteAt, K.elseAt, K.aside, K.swift, K.jump, K.odd, K.wayAt, K.calm = nil, 0, 0, 0, nil, 0, nil, nil, nil, true
   K.suspect, K.work, K.nextLook, K.fallAt, K.deep, K.astray, K.nextGround = nil, nil, 0, nil, nil, nil, 0
   if K.lastKey ~= key then K.lastKey, K.lastPart, K.nameIn, K.high, K.highOk = key, nil, {}, nil, nil end
+  K.only, K.rival, K.nextRival, K.against, K.nearAt = nil, nil, 0, nil, nil
   K.tie, K.nameAt, K.offSince, K.partAt, K.nextProbe = nil, 0, nil, 0, 0
   K.oa, K.os, K.went, K.odoAt, K.strayAt, K.vel, K.lead, K.door, K.nextWay, K.blamed = 0, 0, 0, nil, nil, nil, nil, nil, 0, {}
   K.found, K.good, K.doubts, K.yielded, K.holdUntil, K.hyps, K.best, K.nextSift = false, 0, 0, false, 0, nil, nil, 0

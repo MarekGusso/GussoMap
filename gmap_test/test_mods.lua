@@ -2726,6 +2726,79 @@ do
   M.navBlocked, M.stQuest = nil, nil
 end
 
+-- a raid whose parts lie far from one another (Hyjal Summit), by sight, followed with the map closed: through a portal,
+-- by the game's name for the place, found there soon; a name the maps have for another part, a place high over the
+-- ground: found all the same, and stays so. The searches a bit a frame
+do
+  local Loc = ns.Locate
+  local K = ns.Sight._t.K
+  M.tick(0.1, 15)
+  GussoMapAPI.Set("dungeonFollow", true)
+  GetBuildInfo = function() return "1.60.1", "71309", "Dec 1 2026", 16001 end
+  M.taxi = ns.TaxiSpots
+  M.navBlocked, M.navLag, M.noMarker, M.routeCont = true, 0.015, nil, 1
+  M.instance, M.instanceKind, M.instanceID = true, "raid", 2981
+  M.best, M.pos, M.facing, M.speed = nil, nil, nil, 0
+  M.inside, M.subzone = { -5047, 5124, 1163 }, "The Rootspire"
+  M.cam = { yaw = -1.6, pitch = -0.22, zoom = 12 }
+  GussoMapDB.taxiBad, GussoMapDB.navBlocked, GussoMapDB.navLags, GussoMapDB.navLast, Loc.kept, Loc.blocked = nil, "71309", nil, nil, nil, nil
+  K.lags = {}
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD", false, false)
+  -- (the camera turned now and then, still between; since when you're found there, on end; over how many frames a
+  -- search went at most)
+  local spread, most = 0, 0
+  local function settle(secs)
+    local t0, since = M.now, nil
+    for _ = 1, secs * 50 do
+      local t = (M.now - t0) % 3
+      M.mouselook = t < 1.0
+      M.buttons = { RightButton = M.mouselook }
+      if M.mouselook then M.cam.yaw = M.cam.yaw + 0.8 * 0.02 end
+      M.tick(0.02)
+      spread = K.work and spread + 1 or 0
+      most = math.max(most, spread)
+      local x, y = Loc.get(M.now)
+      local there = Loc.state == "found" and x and (x - M.inside[1]) ^ 2 + (y - M.inside[2]) ^ 2 < 15 * 15
+      since = there and (since or M.now) or nil
+    end
+    M.mouselook, M.buttons = false, nil
+    return since and since - t0 or 999
+  end
+  local t = settle(12)
+  check(Loc.mode == "sight" and #K.areas == 4 and t < 8 and D.trk.idx == 1, ("Hyjal Summit by sight: come in, found (%.1f s)"):format(t))
+  M.inside, M.subzone = { -5046, 4530, 1127 }, "Verdant Labyrinth"
+  M.fire("ZONE_CHANGED")
+  t = settle(20)
+  check(t < 15 and D.trk.idx == 1, ("elsewhere on the same floor all at once: found there (%.1f s)"):format(t))
+  M.inside, M.subzone = { -4792, 14270, 917 }, "Dreambound Pinnacle"
+  M.fire("ZONE_CHANGED")
+  t = settle(20)
+  check(t < 14 and D.trk.idx == 4, ("through the portal to the last fight: found there (%.1f s), its floor: %s"):format(t, tostring(D.trk.idx)))
+  M.inside, M.subzone = { -5057, 4181, 1130 }, "Burial Chamber"
+  M.fire("ZONE_CHANGED")
+  t = settle(30)
+  local learnt = 0
+  for _ in pairs(K.nameIn["Burial Chamber"] or {}) do learnt = learnt + 1 end
+  check(t < 22 and D.trk.idx == 1 and learnt == 1, ("another part's name: found where you are all the same (%.1f s), and stays so; floor %s, learnt %d")
+    :format(t, tostring(D.trk.idx), learnt))
+  M.inside, M.subzone = { -5057, 4181, 1200 }, nil
+  M.fire("ZONE_CHANGED")
+  t = settle(30)
+  check(t < 24 and K.highOk, ("high over the ground: looked for once more, then believed (%.1f s): %s"):format(t, tostring(K.highOk)))
+  check(most > 1 and most < 200, ("the searches a bit a frame (over %d frames at most)"):format(most))
+  check(#M.errors == 0, "no errors")
+  M.instance, M.instanceKind, M.instanceID, M.inside, M.subzone, M.routeCont = false, nil, nil, nil, nil, nil
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD", false, false)
+  M.tick(0.1, 15)
+  GussoMapAPI.Set("dungeonFollow", false)
+  GetBuildInfo = nil
+  Loc.blocked, Loc.state, Loc.kept, Loc.cameIn = nil, "off", nil, nil
+  GussoMapDB.navBlocked, GussoMapDB.navLast, GussoMapDB.taxiBad, GussoMapDB.navDoors = nil, nil, nil, nil
+  M.navBlocked, M.stQuest = nil, nil
+end
+
 -- the dungeon's map zoomed by the wheel (round the cursor), moved by a drag, never off it; Shift+wheel
 -- turns its floors; right-click: back
 do
