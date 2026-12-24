@@ -850,16 +850,28 @@ end
 
 -- navigated to, as with Navigate on its page: the game's arrow to where to go, then (followed) to where
 -- you hand it in; false: not in the log yet. Not while you're being found in a dungeon (the game's arrow
--- in use for that)
+-- in use for that): followed there all the time, once you're out of it (Q.navOut)
 function Q.navTaken(id)
   local db = ns.db()
-  if not (db and db.questAutoNav) or (ns.Locate and ns.Locate.running) then return true end
+  local L = ns.Locate
+  if not (db and db.questAutoNav) then return true end
+  if L and (L.running or L.follow) then
+    if L.follow then Q.navLater = id end
+    return true
+  end
   if not num(call(C_QuestLog.GetLogIndexForQuestID, id)) then return false end
   Q.read()
   local q = Q.byId(id)
   if not q then return false end
   if not Q.isNav(q) then Q.navigate(q, true) end
   return true
+end
+
+-- out of the dungeon you were followed in: the last quest picked up in there navigated to now
+function Q.navOut()
+  local id = Q.navLater
+  Q.navLater = nil
+  if id then Q.navTaken(id) end
 end
 
 function Q.taken(a1, a2)
@@ -942,7 +954,7 @@ end
 -- goes; the waypoint taken off, by the game on arrival or by hand, the navigation's off too)
 local function followNav()
   local nav = Q.nav
-  if not nav or (ns.Locate and ns.Locate.running) then return end   -- (the game guided to flight masters meanwhile)
+  if not nav or (ns.Locate and ns.Locate.guiding()) then return end   -- (the game guided to flight masters meanwhile)
   local q = Q.byId(nav.id)
   if not q then
     Q.stopNav()
@@ -2037,7 +2049,7 @@ for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_REMOVED", "QUE
 end
 ev:SetScript("OnEvent", function(_, event, a1, a2)
   -- (the game guided to flight masters in turn, finding you in a dungeon: none of it ours)
-  if event == "SUPER_TRACKING_CHANGED" and ns.Locate and ns.Locate.running then return end
+  if event == "SUPER_TRACKING_CHANGED" and ns.Locate and ns.Locate.guiding() then return end
   if event == "QUEST_ACCEPTED" then Q.taken(a1, a2) end
   if event == "QUEST_LOG_UPDATE" then Q.takenLater() end
   -- (items come in bursts as the game loads them, and your bags change often: only while the list is open)

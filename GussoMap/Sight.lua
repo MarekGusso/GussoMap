@@ -19,15 +19,22 @@
 -- screen, learnt on others; remembered); to the side, by a rule not known - not used. The game turns its
 -- marker to the next flight master at once (the next frame), so a few frames of each are enough (how long
 -- it takes is learnt, and remembered).
+-- Followed all the time (Locate.follow: the setting), the map closed: once you're found, the game's guide is
+-- turned a few times a second only, and not at all while nothing moves (other addons, and the game's own
+-- tracker, heed each turn). Whatever you have the game guide you to meanwhile waits till you're out of the
+-- dungeon; Blizzard's map open (or the Dungeon Journal's window), its guide is left to that.
+-- The camera counts as still while the marker read stands on the screen, whatever you hold (the right mouse
+-- button is held as you run): so two flight masters' markers a moment apart say where you are as you go too.
 -- What it reads and finds can go to a log (the saved variables, the last few minutes': /gmap navlog), to
 -- be looked at when it doesn't find you; /gmap navtest logs it outdoors, where where you are is known.
 --   Sight.start(key, frames, continent, zmid, zspan) -> started;  Sight.stop();  Sight.get(now) -> x, y, z,
---   facing | nil;  Sight.info() -> { ... text };  Sight.doubt() -> yards;  Sight.test() (on / off)
+--   facing | nil;  Sight.info() -> { ... text };  Sight.doubt() -> yards;  Sight.test() (on / off);
+--   Sight.claim() (the map opened: on again at once, stopped for something else)
 -- The state's Locate's (ns.Locate): running, key, state ("finding", "found", "paused", "none"), mode "sight"
 
 local _, ns = ...
 local plain, call, isSecret = ns.plain, ns.call, ns.isSecret
-local sqrt, abs, cos, sin, tan, exp, pi = math.sqrt, math.abs, math.cos, math.sin, math.tan, math.exp, math.pi
+local sqrt, abs, cos, sin, tan, asin, exp, pi = math.sqrt, math.abs, math.cos, math.sin, math.tan, math.asin, math.exp, math.pi
 local atan2, atan, fmt, max, min, floor = math.atan2 or math.atan, math.atan, string.format, math.max, math.min, math.floor
 local L = ns.Locate
 
@@ -36,15 +43,22 @@ ns.Sight = S
 
 local FOV_PART = 0.6     -- the camera's angle of view, top to bottom: this part of the cameraFov setting
 local PIVOT = 2          -- yards above your feet the camera turns round (and looks at)
-local SIG = 0.0004       -- a marker's error: the tangent of its angle off the screen's middle (under a pixel)
-local PIN = 0.003        -- radians: the error of the way to a marker pinned to the top or bottom edge
-local BACK_SIG = 0.003   -- ... of the way to one behind the camera (once the bottom edge's scale is learnt;
+local TILT, TILT_W = -0.3, 1 / 0.4 ^ 2   -- radians: the camera's tilt as it mostly is, and (one over its square) how surely
+local SIG = 0.0003       -- a marker's error: the tangent of its angle off the screen's middle (under a pixel)
+local PIN = 0.0005       -- radians: the error of the way to a marker pinned to the top or bottom edge
+local BACK_SIG = 0.0007   -- ... of the way to one behind the camera (once the bottom edge's scale is learnt;
 local BACK_GUESS = 0.02  -- this before)
 local TURNING = 9        -- the errors' squares, the camera turning (the marker a frame behind it)
+local BACK_END = 1.47    -- radians off straight behind: further round, near the corner, the scale isn't that (as measured)
 local PER = 2            -- markers read of one flight master in a row count as this many fewer (alike)
+local TWICE = 6          -- ... and no more than this many, while neither you nor the camera moves: they say nothing new
 local INSET = 8          -- screen units a marker pinned to the edge is from it
 local GATE = 25          -- a marker further off than this (sigmas squared, both ways) isn't believed
 local TURN_MAX = 6       -- radians a second the camera turns at most
+local CALM, CALM_GO = 0.2, 12   -- screen units: a marker that moves no more than this (and this much a second more, as
+                         -- you go by), the camera stands still - as measured: still, a marker stands to 0.1; the mouse
+                         -- turns the camera by 2 units a step at least
+local CALM_FOR = 0.024   -- ... seconds at least it has to stand so
 local LOOSE = 0.25       -- radians: the camera's way not known better than this - taken again from a marker
 local ACCEL, DRIFT = 30, 4   -- how sharply you change speed (yards²/s³); your height (yards²/s)
 local SURE = 20          -- yards: you're shown once the filter's doubt is less than this
@@ -59,14 +73,29 @@ local WAIT_ZERO = 0.4    -- ... with nothing guided to at all
 local WAIT_QUICK = 0.6   -- ... the marker known to turn the next frame
 local JUMP = 10          -- screen units (768 high): a marker that moves this much at once has turned
 local WINDOW = 2.5       -- seconds of markers a first fix is found from (the camera still meanwhile)
+local JUMP_SURE = 12     -- yards: a fit this much further off than you may be is believed the second time in a row
 local FIT = 3            -- a first fix fitting worse than this (sigmas, on the whole) isn't one
 local EDGE = 30          -- screen units: a marker this near the screen's edge is pinned to it
 local NEAR = 120         -- yards: no flight master nearer than this to the dungeon's floors
 local FAR = 14000        -- ... nor further than this from its middle
+local SLIDE = 0.2        -- going, not quite the way nor as fast as said (walls slid along, slopes): this part of your
+                         -- speed's square a second, on where you may be
+local SHIFT = 12         -- (squared sigmas) a marker this far off, the camera thought still: it had turned a step
 local HEIGHT = 400       -- yards your height may be from the flight masters', where the dungeon's isn't known
 local KEEP, RUN = 120, 7 -- seconds a place found is kept for the next opening; yards a second you may run
 local SNAP = 25          -- yards: a jump this big is shown at once, a smaller one eased into
 local EASE, EASE_TURN = 0.12, 0.1
+local BURST = 4          -- followed with the map closed, and found: this many flight masters read one after another (two at
+                         -- least while the camera stands still say where you are), then the next one's marker held: the
+                         -- game's guide turned a few times a second on the whole (whatever else heeds it has less to do)
+local HOLD, HOLD_MAX = 0.6, 1.2   -- ... held so many seconds, and till the camera stands still a moment; at most
+local HOLD_OFF = 0.15    -- ... one that's to a side, or in a corner
+local SETTLE_FOR = 0.7   -- seconds after you've stopped (and the camera) the markers are read as fast as ever: then, found
+                         -- well, none is till something stirs
+local DOUBT = 6          -- yards: less sure than this, as fast as ever
+local LOOK = 0.2         -- seconds between looks, meanwhile, whether the marker still stands where it stood
+local GRACE = 1          -- seconds what the game was turned to elsewhere has to stand, before following goes on
+local NOTE = 2           -- seconds between notes of where you're found (followed): kept for a /reload
 local LOG_MAX = 20000    -- lines of the log kept (a few minutes')
 -- markers behind the camera: how far from the bottom edge's middle, a radian from straight behind - as
 -- measured, screens this wide (768 high: 3440 x 1440)
@@ -118,6 +147,14 @@ local function camx(x, y, z, psi, phi, d, tx, ty, tz)
 end
 S.camx = camx
 
+-- a marker above or below the screen stands on its edge about where the line to it from the middle meets it: a
+-- little further out, the further off the screen it is (as measured) - this many times as far. v: the tangent up to it
+local function onEdge(v)
+  local hh = scr.H / 2 - INSET
+  local off = hh / (scr.F * abs(v))
+  return off < 1 and 1 + INSET / hh * (1 - off) or 1
+end
+
 -- where marker t would stand as seen by the camera of you at x, y, z looking psi, tilted phi: screen units
 -- from the screen's middle, and how - "seen", pinned to the "top" or "bottom" edge (along the line from the
 -- middle), "behind" the camera (on the bottom edge), or to a "side" (x only)
@@ -129,13 +166,13 @@ local function expect(x, y, z, psi, phi, d, t)
     local ax, ay = scr.cx - scr.W / 2 + px, scr.cy - scr.H / 2 + py
     if abs(ax) <= hw and abs(ay) <= hh then return px, py, "seen" end
     local sx, sy = hw / max(abs(px), 1e-9), hh / max(abs(py), 1e-9)
-    if sy <= sx then return px * sy, py * sy, py > 0 and "top" or "bottom" end
+    if sy <= sx then return max(-hw, min(hw, px * sy * onEdge(Y / Z))), py * sy, py > 0 and "top" or "bottom" end
     return px > 0 and hw or -hw, nil, "side"
   end
   local a = atan2(X, Z)
   local bx = ((a >= 0) and pi or -pi) - a
   local px = (K.back or 580) * bx
-  if abs(px) > hw then return px > 0 and hw or -hw, -hh, "corner" end
+  if abs(px) > hw or abs(bx) > BACK_END then return max(-hw, min(hw, px)), -hh, "corner" end
   return px, -hh, "behind"
 end
 
@@ -196,6 +233,17 @@ local function forward(f, now, q)
   P[I(6, 7)], P[I(7, 6)] = P[I(6, 7)] + qw * d2, P[I(7, 6)] + qw * d2
   P[I(7, 7)] = P[I(7, 7)] + qw * dt
   P[I(8, 8)] = P[I(8, 8)] + qphi * dt
+  -- (no less sure how fast the camera turns, or which way it looks, than it can be: unread for long, they'd grow
+  -- past all reason)
+  if P[I(7, 7)] > 16 or P[I(6, 6)] > 4 then
+    local a, b = P[I(6, 6)] > 4 and sqrt(4 / P[I(6, 6)]) or 1, P[I(7, 7)] > 16 and sqrt(16 / P[I(7, 7)]) or 1
+    for j = 1, N do
+      P[I(6, j)], P[I(7, j)] = P[I(6, j)] * a, P[I(7, j)] * b
+    end
+    for i = 1, N do
+      P[I(i, 6)], P[I(i, 7)] = P[I(i, 6)] * a, P[I(i, 7)] * b
+    end
+  end
 end
 
 -- one measurement, off by e from what the filter expects; h its slopes (pairs: which, how much); r its
@@ -232,6 +280,13 @@ local function rows(q1, q2, q3, q4, q5, r)
   local kind = r.kind
   if kind ~= "seen" and kind ~= "top" and kind ~= "bottom" then return 0 end
   local t = r.t
+  -- (read a moment ago, as you went: from where you were then - m1 yards further back the way the camera looks,
+  -- m2 to its right)
+  local m1, m2, w1, w2 = r.m1, r.m2, nil, nil
+  if m1 then
+    local c, sn = cos(q4), sin(q4)
+    q1, q2, w1, w2 = q1 - c * m1 + sn * m2, q2 - sn * m1 - c * m2, sn * m1 + c * m2, sn * m2 - c * m1
+  end
   local X, Y, Z, Xx, Xy, Xz, Xp, Xf, Yx, Yy, Yz, Yp, Yf, Zx, Zy, Zz, Zp, Zf = camx(q1, q2, q3, q4, q5, r.d, t.x, t.y, t.z)
   local A, B = rowA[2], rowB[2]
   if Z > 1 then
@@ -239,15 +294,17 @@ local function rows(q1, q2, q3, q4, q5, r)
     local ux, uy, uz, up, uf = (Xx - u * Zx) * iz, (Xy - u * Zy) * iz, (Xz - u * Zz) * iz, (Xp - u * Zp) * iz, (Xf - u * Zf) * iz
     local vx, vy, vz, vp, vf = (Yx - v * Zx) * iz, (Yy - v * Zy) * iz, (Yz - v * Zz) * iz, (Yp - v * Zp) * iz, (Yf - v * Zf) * iz
     if kind == "seen" then
+      if m1 then up, vp = up + ux * w1 + uy * w2, vp + vx * w1 + vy * w2 end
       rowA[1], rowA[3], A[1], A[2], A[3], A[4], A[5] = r.u - u, SIG, ux, uy, uz, up, uf
       rowB[1], rowB[3], B[1], B[2], B[3], B[4], B[5] = r.v - v, SIG, vx, vy, vz, vp, vf
       return 2
     end
     local n2 = u * u + v * v
     if n2 < 0.01 then return 0 end
-    rowA[1], rowA[3] = wrap(atan2(r.v, r.u) - atan2(v, u)), PIN
+    rowA[1], rowA[3] = wrap(atan2(r.v, r.u) - atan2(v, u * onEdge(v))), PIN
     A[1], A[2], A[3] = (u * vx - v * ux) / n2, (u * vy - v * uy) / n2, (u * vz - v * uz) / n2
     A[4], A[5] = (u * vp - v * up) / n2, (u * vf - v * uf) / n2
+    if m1 then A[4] = A[4] + A[1] * w1 + A[2] * w2 end
     return 1
   end
   if kind ~= "bottom" then return 0 end
@@ -259,6 +316,7 @@ local function rows(q1, q2, q3, q4, q5, r)
   rowA[1], rowA[3] = wrap(seenA - a), K.backSure and BACK_SIG or BACK_GUESS
   A[1], A[2], A[3] = (Z * Xx - X * Zx) / h2, (Z * Xy - X * Zy) / h2, (Z * Xz - X * Zz) / h2
   A[4], A[5] = (Z * Xp - X * Zp) / h2, (Z * Xf - X * Zf) / h2
+  if m1 then A[4] = A[4] + A[1] * w1 + A[2] * w2 end
   return 1
 end
 
@@ -266,7 +324,7 @@ end
 S._t = { rows = rows, rowA = rowA, rowB = rowB, K = K, scr = scr }
 local T_ = S._t
 
-local slots = { 1, 2, 3, 6, 8 }
+local SLOTS = { 1, 2, 3, 6, 8 }
 local hrow = {}
 -- a marker put into the filter (dry: only how far off it is). Off by more than GATE: not believed
 local function look(f, r, scale, dry)
@@ -277,14 +335,14 @@ local function look(f, r, scale, dry)
   -- (how far off, both rows, before either's put in)
   for k = 1, n do
     local row = k == 1 and rowA or rowB
-    for j = 1, 5 do hrow[2 * j - 1], hrow[2 * j] = slots[j], row[2][j] end
+    for j = 1, 5 do hrow[2 * j - 1], hrow[2 * j] = SLOTS[j], row[2][j] end
     m = m + update(f, row[1], hrow, row[3] * row[3] * scale, true)
   end
   if dry or m > GATE then return m end
   for k = 1, n do
     if k == 2 then rows(s[1], s[2], s[3], s[6], s[8], r) end
     local row = k == 1 and rowA or rowB
-    for j = 1, 5 do hrow[2 * j - 1], hrow[2 * j] = slots[j], row[2][j] end
+    for j = 1, 5 do hrow[2 * j - 1], hrow[2 * j] = SLOTS[j], row[2][j] end
     update(f, row[1], hrow, row[3] * row[3] * scale)
   end
   return m
@@ -326,33 +384,60 @@ local function doubtOf(f)
   return sqrt(max(f.P[I(1, 1)], f.P[I(2, 2)]))
 end
 
--- the camera's way and tilt lost (turned while no marker was seen): taken again from marker r as seen
--- from where you're thought to be - where you are kept as it is. Or its way only, from a marker behind
--- the camera (at the bottom edge, where it can't be one in front, below it: the camera not tilted down
--- that far)
+-- the camera's way lost (turned while no marker was seen): taken again from marker r as seen from where you're
+-- thought to be - where you are kept as it is. Seen: its way and tilt; pinned to the top edge, or behind the
+-- camera: its way, the tilt as known (or as one mostly is). (On the bottom edge it can't be one in front, below
+-- it: not looking up that far)
+local function wayFrom(t, r, s, far, phi)
+  local te = (t.z - s[3] - PIVOT) / far
+  local w = atan2(t.y - s[2], t.x - s[1])
+  if r.kind == "bottom" then
+    local a = ((r.x >= 0) and pi or -pi) - r.x / (K.back or 580)
+    local sa, ca, cp = sin(a), cos(a), cos(phi)
+    local A = sqrt(ca * ca + sa * sa * cp * cp)
+    return w + atan2(sa * cp, ca) + asin(max(-1, min(1, sa * sin(phi) * te / A)))
+  end
+  local k = r.u / r.v
+  local ks = k * sin(phi)
+  return w + asin(max(-1, min(1, k * cos(phi) * te / sqrt(1 + ks * ks)))) - atan(ks)
+end
 local function anchor(f, r)
+  if not scr.F then return false end
   local s, P = f.s, f.P
   local t = r.t
   local far = max(sqrt((t.x - s[1]) ^ 2 + (t.y - s[2]) ^ 2), 100)
-  if r.cl then
-    if r.kind ~= "bottom" or not scr.F then return false end
-    local e = atan2(t.z - s[3] - PIVOT, far)
-    if e < s[8] - atan((scr.H / 2 - INSET) / scr.F) + 0.15 then return false end
+  local place = doubtOf(f) / far
+  if r.kind == "seen" then
+    s[6], s[8] = aim(s[1], s[2], s[3], r)
+    for _, i in ipairs({ 6, 7, 8 }) do for j = 1, N do P[I(i, j)], P[I(j, i)] = 0, 0 end end
+    -- (as sure of its way as where you are makes the marker's way: some yards across that far)
+    P[I(6, 6)], P[I(7, 7)], P[I(8, 8)] = place * place + 1e-4, 1, place * place + 1e-4
+    s[7] = 0
+    return true
   end
-  local psi, phi = aim(s[1], s[2], s[3], r)
-  if r.cl then phi = s[8] end
-  s[6], s[7], s[8] = psi, 0, phi
-  for _, i in ipairs(r.cl and { 6, 7 } or { 6, 7, 8 }) do
-    for j = 1, N do P[I(i, j)], P[I(j, i)] = 0, 0 end
+  local phi, sd = s[8], sqrt(max(P[I(8, 8)], 0))
+  if sd > 0.3 or phi > 0.6 or phi < -1.5 then phi, sd = TILT, 0.3 end
+  if r.kind == "bottom" then
+    if atan2(t.z - s[3] - PIVOT, far) < phi - atan((scr.H / 2 - INSET) / scr.F) + 0.15 then return false end
+  elseif r.kind ~= "top" or r.v <= 0 or sd > 0.15 then
+    return false
   end
-  -- (as sure of its way as where you are makes the marker's way: some yards across that far)
-  local a = doubtOf(f) / far
-  local b = r.cl and (K.backSure and BACK_SIG or BACK_GUESS) or 0
-  P[I(6, 6)], P[I(7, 7)] = a * a + b * b + 1e-4, 1
-  if not r.cl then P[I(8, 8)] = a * a + 1e-4 end
+  local psi = wayFrom(t, r, s, far, phi)
+  local by = (wrap(wayFrom(t, r, s, far, phi + 0.05) - psi)) / 0.05 * sd
+  local b = r.kind == "top" and PIN or K.backSure and BACK_SIG or BACK_GUESS
+  for _, i in ipairs({ 6, 7, 8 }) do for j = 1, N do P[I(i, j)], P[I(j, i)] = 0, 0 end end
+  s[6], s[7], s[8] = wrap(psi), 0, phi
+  P[I(6, 6)], P[I(7, 7)], P[I(8, 8)] = min(place * place + by * by + b * b + 1e-4, 0.06), 1, sd * sd + 1e-4
   return true
 end
 local function lostWay(f) return f.P[I(6, 6)] > LOOSE * LOOSE end
+-- which way the camera may look, from marker r on the top or bottom edge, tilted phi (nil: no telling)
+local function wayAt(s, r, phi)
+  local t = r.t
+  if r.kind == "seen" then return (aim(s[1], s[2], s[3], r)) end
+  if r.kind ~= "bottom" and not (r.kind == "top" and r.v > 0) then return end
+  return wayFrom(t, r, s, max(sqrt((t.x - s[1]) ^ 2 + (t.y - s[2]) ^ 2), 100), phi)
+end
 
 ---------------------------------------------------------------------------------------------------
 -- a first fix: x y z psi phi from the markers of the last few seconds, the camera still meanwhile
@@ -401,11 +486,20 @@ local function normal(q, list, prior)
       end
     end
   end
-  -- (your height near the dungeon's)
+  -- (your height near the dungeon's; the camera tilted as one mostly is - markers behind it alone tell little of
+  -- either)
   local wz = 1 / (prior.zs * prior.zs)
-  local ez = prior.z - q[3]
-  cost = cost + ez * ez * wz
+  local ez, ef = prior.z - q[3], TILT - q[5]
+  cost = cost + ez * ez * wz + ef * ef * TILT_W
   A5[13], b5[3] = A5[13] + wz, b5[3] + ez * wz
+  A5[25], b5[5] = A5[25] + TILT_W, b5[5] + ef * TILT_W
+  -- (where you were a moment ago, or came in: near that)
+  if prior.xs then
+    local wx = 1 / (prior.xs * prior.xs)
+    local ex, ey = prior.x - q[1], prior.y - q[2]
+    cost = cost + (ex * ex + ey * ey) * wx
+    A5[1], b5[1], A5[7], b5[2] = A5[1] + wx, b5[1] + ex * wx, A5[7] + wx, b5[2] + ey * wx
+  end
   return cost
 end
 
@@ -434,23 +528,36 @@ local function fitFrom(start, list, prior)
   end
   normal(q, list, prior)
   -- (how sure: the normal equations' inverse, x and y)
-  local cov = {}
+  local cov = { m = {} }
   for i = 1, 5 do
     local e = { 0, 0, 0, 0, 0 }
     e[i] = 1
     local x = solve5(A5, e)
     if not x then return end
-    cov[i] = x[i]
+    cov[i], cov.m[i] = x[i], x
   end
   return q, cost, cov
 end
 
+-- a filter going from a fix (q, how sure: cov, whole - how its errors go together too: twice that, and a little
+-- more), as fast as you go
+local function filterFrom(q, cov, now, vx, vy, vv)
+  local f = newFilter(q[1], q[2], q[3], q[4], q[5], { 1, 1, 4, vv, vv, 1e-5, 0.25, 1e-5 }, now)
+  for i = 1, 5 do
+    for j = 1, 5 do
+      local k = I(SLOTS[i], SLOTS[j])
+      f.P[k] = f.P[k] + 2 * cov.m[i][j]
+    end
+  end
+  f.s[4], f.s[5] = vx, vy
+  return f
+end
 
 -- the markers to fix from: the last of each flight master's, seen (or pinned, the clamp known) since the
 -- camera last turned (and not too long ago, if you've moved)
-local function fixList(now)
+local function fixList(now, own)
   local since = max(now - WINDOW, K.turnAt or 0)
-  if K.moveAt and now - K.moveAt < WINDOW then since = max(since, now - 1) end
+  if K.moveAt and now - K.moveAt < WINDOW then since = max(since, now - 1, own and K.strayAt or 0) end
   local by, list, seen = {}, {}, 0
   for i = #K.recent, 1, -1 do
     local r = K.recent[i]
@@ -464,19 +571,63 @@ local function fixList(now)
   return list, seen
 end
 
+-- a filter going from a fix, you going the way the keys have it
+local function goFrom(q, cov, now)
+  local vx, vy = 0, 0
+  if K.vel then
+    local c, sn = cos(q[4]), sin(q[4])
+    vx, vy = c * K.vel[1] - sn * K.vel[2], sn * K.vel[1] + c * K.vel[2]
+  end
+  return filterFrom(q, cov, now, vx, vy, (K.vel or not K.moving) and 2 or 25)
+end
+
+-- a marker read as you went: from where you were then
+local function asWent(r)
+  local m1, m2 = K.oa - (r.oa or K.oa), K.os - (r.os or K.os)
+  if abs(m1) + abs(m2) <= 0.05 then return r end
+  return { t = r.t, at = r.at, d = r.d, cl = r.cl, u = r.u, v = r.v, x = r.x, kind = r.kind, m1 = m1, m2 = m2 }
+end
+
+-- how far you may be by now from where you were thought to be (a hint): as far as you've gone since
+local function hintDoubt(h, now)
+  return max(h.sd or 0, 15) + (h.went and K.went - h.went or RUN * (now - (h.at or now)))
+end
+
+-- fitted from start; one that doesn't fit, but for one marker of several (taken for another's, say): without it
+local function fitWell(start, list, prior, rows_)
+  local q, cost, cov = fitFrom(start, list, prior)
+  if not q or cost <= FIT * FIT * rows_ or #list < 7 then return q, cost, cov, rows_, list end
+  local worst, most, part = nil, 0, 0
+  for k, r in ipairs(list) do
+    local n, c = rows(q[1], q[2], q[3], q[4], q[5], r), 0
+    if n >= 1 then c = (rowA[1] / rowA[3]) ^ 2 end
+    if n == 2 then c = c + (rowB[1] / rowB[3]) ^ 2 end
+    if c > most then worst, most, part = k, c, n end
+  end
+  if not worst or most < cost * 0.3 then return q, cost, cov, rows_, list end
+  local rest = {}
+  for k, r in ipairs(list) do if k ~= worst then rest[#rest + 1] = r end end
+  local q2, cost2, cov2 = fitFrom(q, rest, prior)
+  if not q2 or cost2 > FIT * FIT * (rows_ - part) then return q, cost, cov, rows_, list end
+  return q2, cost2, cov2, rows_ - part, rest
+end
+
 -- tried from the dungeon's middle, its corners' and where you were last: the best fit, if it's a good one,
--- the only one, and in the dungeon. Sets the filter going from it
+-- the only one, and in the dungeon - or the one near where you were last, where nothing else fits clearly
+-- better. Sets the filter going from it
 local function fix(now)
-  local list, seen = fixList(now)
+  local list, seen = fixList(now, true)
   local rows_, first, back = 0, nil, nil
-  for _, r in ipairs(list) do
+  for i, r in ipairs(list) do
     rows_ = rows_ + (r.cl and 1 or 2)
     if not r.cl and not first then first = r end
     if r.kind == "bottom" and not back then back = r end
+    list[i] = asWent(r)
   end
   K.judges = false
   first = first or back
-  if rows_ < 7 or not first then return end
+  local hints = K.hint and { K.hint } or K.doors
+  if rows_ < (hints and 5 or 7) or not first then return end
   -- (spread enough round you, as seen from the dungeon's middle)
   local m = K.mid
   local lo, hi = math.huge, -math.huge
@@ -487,24 +638,24 @@ local function fix(now)
   end
   if hi - lo < 0.05 then return end
   local bx, prior = K.box, K.prior
-  local starts = { { m[1], m[2] } }
-  local sx, sy = (bx[3] - bx[1]) / 4, (bx[4] - bx[2]) / 4
-  for _, c in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do starts[#starts + 1] = { m[1] + c[1] * sx, m[2] + c[2] * sy } end
-  if K.hint then table.insert(starts, 1, { K.hint[1], K.hint[2] }) end
-  -- (and from the best few of the filters finding you meanwhile, as they have it)
-  for k = 1, min(4, K.hyps and #K.hyps or 0) do
-    local h = K.hyps[k].s
-    starts[#starts + 1] = { h[1], h[2], h[3], h[6], h[8] }
-  end
-  local best, second
-  for _, p in ipairs(starts) do
-    local z, psi, phi = p[3] or prior.z, p[4], p[5]
-    if not psi then psi, phi = aim(p[1], p[2], z, first) end
-    local q, cost, cov = fitFrom({ p[1], p[2], z, psi, phi }, list, prior)
-    if q then
-      local inside = q[1] > bx[1] - 60 and q[1] < bx[3] + 60 and q[2] > bx[2] - 60 and q[2] < bx[4] + 60
-      if inside and cov[1] > 0 and cov[2] > 0 then
-        local c = { q = q, cost = cost, cov = cov }
+  local function inside(q) return q[1] > bx[1] - 60 and q[1] < bx[3] + 60 and q[2] > bx[2] - 60 and q[2] < bx[4] + 60 end
+  local best, second, near
+  if rows_ >= 7 then
+    local starts = { { m[1], m[2] } }
+    local sx, sy = (bx[3] - bx[1]) / 4, (bx[4] - bx[2]) / 4
+    for _, c in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do starts[#starts + 1] = { m[1] + c[1] * sx, m[2] + c[2] * sy } end
+    if K.hint then table.insert(starts, 1, { K.hint[1], K.hint[2] }) end
+    -- (and from the best few of the filters finding you meanwhile, as they have it)
+    for k = 1, min(4, K.hyps and #K.hyps or 0) do
+      local h = K.hyps[k].s
+      starts[#starts + 1] = { h[1], h[2], h[3], h[6], h[8] }
+    end
+    for _, p in ipairs(starts) do
+      local z, psi, phi = p[3] or prior.z, p[4], p[5]
+      if not psi then psi, phi = aim(p[1], p[2], z, first) end
+      local q, cost, cov, n = fitWell({ p[1], p[2], z, psi, phi }, list, prior, rows_)
+      if q and inside(q) and cov[1] > 0 and cov[2] > 0 then
+        local c = { q = q, cost = cost, cov = cov, n = n }
         if not best or cost < best.cost then
           if best and ((best.q[1] - q[1]) ^ 2 + (best.q[2] - q[2]) ^ 2 > 400) then second = best end
           best = c
@@ -514,23 +665,34 @@ local function fix(now)
       end
     end
   end
-  if not best then return end
-  local fit = sqrt(best.cost / rows_)
+  -- (where you were last - or came in: you're not far from it, most likely)
+  for _, hint in ipairs(hints or {}) do
+    local sd = hintDoubt(hint, now)
+    local pr = { z = prior.z, zs = prior.zs, x = hint[1], y = hint[2], xs = sd }
+    if hint.z then pr.z, pr.zs = hint.z, min(prior.zs, max(12, sd / 2)) end
+    local psi, phi = aim(hint[1], hint[2], pr.z, first)
+    local q, cost, cov, n = fitWell({ hint[1], hint[2], pr.z, psi, phi }, list, pr, rows_)
+    if q and inside(q) and cov[1] > 0 and cov[2] > 0 and (q[1] - hint[1]) ^ 2 + (q[2] - hint[2]) ^ 2 < 9 * sd * sd
+      and cost <= FIT * FIT * n and (not best or cost < best.cost + 10) and (not near or cost < near.cost) then
+      near = { q = q, cost = cost, cov = cov, n = n }
+    end
+  end
+  local got = near or best
+  if not got then return end
+  local fit = sqrt(got.cost / got.n)
   -- (the markers since the camera stood still fit you somewhere: the filters finding you aren't taken
   -- meanwhile - this is surer, all of them at once. Where it is, roughly, kept a while: a filter taken
   -- later must be there too)
   K.judges = fit <= FIT
-  if K.judges then K.near = { best.q[1], best.q[2], sqrt(max(best.cov[1], best.cov[2])), now } end
-  local doubt = sqrt(max(best.cov[1], best.cov[2]))
-  local alone = not second or second.cost > best.cost * 2 + 12
-  S.log(fmt("F,%.3f,%d,%d,%.2f,%.1f,%s,%.1f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #list, seen, fit, doubt, alone and "1" or "0",
-    best.q[1], best.q[2], best.q[3], best.q[4], best.q[5]))
+  local doubt = sqrt(max(got.cov[1], got.cov[2]))
+  if K.judges then K.near = { got.q[1], got.q[2], doubt, now } end
+  local alone = near ~= nil or not second or second.cost > best.cost * 2 + 12
+  S.log(fmt("F,%.3f,%d,%d,%.2f,%.1f,%s,%.1f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #list, seen, fit, doubt, near and "h" or alone and "1" or "0",
+    got.q[1], got.q[2], got.q[3], got.q[4], got.q[5]))
   if fit > FIT or doubt > FIRM or not alone then return end
-  local q, cov = best.q, best.cov
-  K.f = newFilter(q[1], q[2], q[3], q[4], q[5], { cov[1] * 2 + 1, cov[2] * 2 + 1, cov[3] * 2 + 4, 9, 9, cov[4] * 2 + 1e-5,
-    0.25, cov[5] * 2 + 1e-5 }, now)
+  K.f = goFrom(got.q, got.cov, now)
   K.found, K.good, K.doubts, K.fixedAt, K.hyps = true, #list, 0, now, nil
-  K.hint = nil
+  K.hint, K.doors = nil, nil
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -548,23 +710,90 @@ local SETTLED = 0.6       -- seconds at least of the filters before one is taken
 
 T_.fitFrom, T_.fixList, T_.normal, T_.newFilter = fitFrom, fixList, normal, newFilter
 
--- found, the camera still a while (you too): the markers since, all at once, from where the filter has
--- you. Where they fit clearly better a little way off (the filter gone astray, yet sure of itself - as
--- one may, its slopes taken where it was wrong), you're taken from them
+-- the camera's way lost, and no one marker telling it (looking far down, say: all on the top edge): from all of
+-- them since it stood still, you where you're thought to be, about
+local function reway(now)
+  local list = fixList(now, true)
+  local n = 0
+  for i, r in ipairs(list) do n, list[i] = n + (r.cl and 1 or 2), asWent(r) end
+  if #list < 3 or n < 4 then return false end
+  local f = K.f
+  local s = f.s
+  local pr = { z = s[3], zs = sqrt(f.P[I(3, 3)]) + 2, x = s[1], y = s[2], xs = doubtOf(f) + 2 }
+  local best, other
+  for _, phi in ipairs({ -0.15, -0.5, -0.9 }) do
+    local psi
+    for _, r in ipairs(list) do
+      psi = wayAt(s, r, phi)
+      if psi then break end
+    end
+    local q, cost, cov, k = nil, nil, nil, nil
+    if psi then q, cost, cov, k = fitWell({ s[1], s[2], s[3], wrap(psi), phi }, list, pr, n) end
+    if q and cov[1] > 0 and cov[2] > 0 and cov[4] > 0 then
+      local c = { q = q, cost = cost, cov = cov, n = k }
+      if best and abs(wrap(best.q[4] - q[4])) < 0.1 then
+        if cost < best.cost then best = c end
+      elseif not best or cost < best.cost then
+        best, other = c, best
+      elseif not other or cost < other.cost then
+        other = c
+      end
+    end
+  end
+  if not best or best.cost > FIT * FIT * best.n or best.cov[4] > 0.01 or (other and other.cost < best.cost * 2 + 12) then return false end
+  S.log(fmt("w,%.3f,%d,%.2f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #list, sqrt(best.cost / best.n), best.q[1], best.q[2], best.q[4], best.q[5]))
+  K.f = goFrom(best.q, best.cov, now)
+  return true
+end
+
+-- found, the camera still a while: the markers since, all at once, from where the filter has you. Where they
+-- fit clearly better a little way off (the filter gone astray, yet sure of itself - as one may, its slopes
+-- taken where it was wrong), you're taken from them
 local function refix(now)
   local list, seen = fixList(now)
   local n = 0
+  -- (a place a good way off found a moment ago: found again from the markers read since only)
+  local j = K.jump
+  if j and now - j[3] > 3 then j, K.jump = nil, nil end
+  if j then
+    local new = {}
+    seen = 0
+    for _, r in ipairs(list) do
+      if r.at > j[3] then
+        new[#new + 1] = r
+        if not r.cl then seen = seen + 1 end
+      end
+    end
+    list = new
+  end
   for _, r in ipairs(list) do n = n + (r.cl and 1 or 2) end
   if seen < 2 or n < 9 then return end
   local s = K.f.s
+  -- (going: a marker read a moment ago is seen from here as one of a flight master as much further on)
+  if now - (K.moveAt or -10) < WINDOW then
+    for i, r in ipairs(list) do
+      local dt, t = now - r.at, r.t
+      list[i] = { t = { x = t.x + s[4] * dt, y = t.y + s[5] * dt, z = t.z }, at = r.at, d = r.d, cl = r.cl, u = r.u, v = r.v, x = r.x, kind = r.kind }
+    end
+  end
   local here = { s[1], s[2], s[3], s[6], s[8] }
   local was = normal(here, list, K.prior)
-  local q, cost, cov = fitFrom(here, list, K.prior)
+  local q, cost, cov, left, kept = fitWell(here, list, K.prior, n)
+  -- (one of them left out: how the others fit you as you're thought to be)
+  if kept and #kept < #list then was, n = normal(here, kept, K.prior), left end
   if not q or was - cost < 25 or sqrt(cost / n) > FIT or not (cov[1] > 0 and cov[2] > 0) then return end
   if sqrt(max(cov[1], cov[2])) > FIRM then return end
+  -- (a good way off where you're thought to be: believed once it's found there twice, from other markers each time)
+  if sqrt((q[1] - s[1]) ^ 2 + (q[2] - s[2]) ^ 2) > JUMP_SURE + 2 * doubtOf(K.f) then
+    local dt = j and now - j[3] or 0
+    if not j or sqrt((q[1] - j[1] - s[4] * dt) ^ 2 + (q[2] - j[2] - s[5] * dt) ^ 2) > JUMP_SURE then
+      K.jump = { q[1], q[2], now }
+      return
+    end
+  end
+  K.jump = nil
   S.log(fmt("Q,%.3f,%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #list, min(was, 99999), cost, q[1], q[2], q[3], q[4], q[5]))
-  K.f = newFilter(q[1], q[2], q[3], q[4], q[5], { cov[1] * 2 + 1, cov[2] * 2 + 1, cov[3] * 2 + 4, 1, 1, cov[4] * 2 + 1e-5, 0.25,
-    cov[5] * 2 + 1e-5 }, now)
+  K.f = filterFrom(q, cov, now, s[4], s[5], 1)
 end
 local function spots(r, now)
   local bx, prior = K.box, K.prior
@@ -580,7 +809,7 @@ local function spots(r, now)
     f.lastT = r.t
     list[#list + 1] = f
   end
-  if K.hint then add(K.hint[1], K.hint[2], max(K.hint.sd or 0, 20) + RUN * (now - (K.hint.at or now))) end
+  for _, h in ipairs(K.hint and { K.hint } or K.doors or {}) do add(h[1], h[2], hintDoubt(h, now) + 5) end
   for x = bx[1] + g / 2, bx[3], g do
     for y = bx[2] + g / 2, bx[4], g do add(x, y, g * 0.6) end
   end
@@ -640,8 +869,24 @@ local function sift(now)
     if not judged and now - (K.hypsAt or now) < 4 then return end
     if judged and fitOf(g) < fit + AHEAD then return end
   end
+  -- (so for a while, by a few more markers; a good while, where it's nowhere near where you were last, or came in)
+  local hold, hints = 0.4, K.hint and { K.hint } or K.doors
+  if hints then
+    hold = 1.5
+    for _, h in ipairs(hints) do
+      local sd = 3 * hintDoubt(h, now)
+      if (best.s[1] - h[1]) ^ 2 + (best.s[2] - h[2]) ^ 2 < sd * sd then hold = 0 end
+    end
+  end
+  local lead = K.lead
+  if not lead or lead[1] ~= best or now - lead[4] > 1 then
+    lead = { best, now, best.good }
+    K.lead = lead
+  end
+  lead[4] = now
+  if hold > 0 and (now - lead[2] < hold or best.good - lead[3] < 4) then return end
   K.f, K.found, K.good, K.doubts, K.fixedAt, K.hyps, K.best = best, true, best.good, 0, now, nil, nil
-  K.hint = nil
+  K.hint, K.doors, K.lead = nil, nil, nil
   local s = best.s
   S.log(fmt("M,%.3f,%d,%.2f,%.2f,%.1f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #keep, fit, keep[2] and fitOf(keep[2]) or -1, sure,
     s[1], s[2], s[6], s[8]))
@@ -827,7 +1072,7 @@ end
 
 local function turnTo(t, now)
   K.prev, K.cur = K.cur, t
-  K.curAt, K.arrived, K.jumped, K.samples, K.counted, K.gone = now, false, false, 0, false, false
+  K.curAt, K.arrived, K.jumped, K.samples, K.counted, K.gone, K.trail, K.pend = now, false, false, 0, false, false, nil, false
   if not t then return end
   t.tried = now
   -- (which continents the game guides to from here not known yet: the next one from the other - one that
@@ -853,26 +1098,40 @@ local function missed(t, now)
       K.status[t.c] = "none"
       S.log(fmt("K,%.3f,%d,0", now - K.t0, t.c))
     end
-  else
-    t.miss = (t.miss or 0) + 1
   end
+  t.seen = now   -- (the others first, now)
   if not K.anySeen then
     K.silent = (K.silent or 0) + 1
     if K.silent >= 6 and L.state ~= "nomarker" then
       L.state = "nomarker"
       S.log(fmt("N,%.3f", now - K.t0))
     end
-    if K.silent >= 6 then K.holdUntil = now + 1 end
+    -- (followed, the map closed: tried again now and then, not every second)
+    if K.silent >= 6 then K.holdUntil = now + ((L.follow and not L.watching) and 10 or 1) end
     return nextOne(now)
   end
-  if not blame and (t.miss or 0) >= 2 then
-    t.bad = true
-    L.h.mark(t.id, false)
+  -- (it's to blame once another one's marker is seen: none seen a while - the screen hidden, a cinematic - none of
+  -- them is)
+  if not blame then K.blamed[#K.blamed + 1] = t end
+  nextOne(now)
+end
+
+-- a marker seen: those without one just before it, one or two, missed (the second time: left alone, and remembered)
+local function answered()
+  local list = K.blamed
+  if #list == 0 then return end
+  K.blamed = {}
+  if #list > 2 then return end
+  for _, t in ipairs(list) do
+    t.miss = (t.miss or 0) + 1
+    if t.miss >= 2 and not t.bad then
+      t.bad = true
+      L.h.mark(t.id, false)
+    end
   end
   local left = 0
   for _, c in ipairs(K.cands) do if not c.bad and contUsable(c.c) then left = left + 1 end end
   if left < 3 then L.state = "none" end
-  nextOne(now)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -917,9 +1176,36 @@ end
 -- camera (turned by you, or after you as you run; its tilt)
 local qQuiet, qRun, qTurn = { ACCEL, 0.05, 1e-4, 1e-7, 1e-8 }, { ACCEL, DRIFT, 4, 1e-3, 1e-6 }, { ACCEL, DRIFT, 60, 0.01, 0.2 }
 local function noise()
-  if K.turning then return qTurn end
+  if not K.calm then return qTurn end
   if K.moving then return qRun end
   return qQuiet
+end
+
+-- the camera standing still while a button (or a key) that turns it is held: the marker read stands where it
+-- stood. A marker of the next flight master, the last one's having stood still: not put in till it's seen
+-- to stand too (the camera hasn't turned between them, as the game's guide did): false meanwhile
+local function calmly(x, y, cl, now)
+  local tr = K.trail
+  -- (one held in a corner, or by a side, stands there however the camera turns: it doesn't tell)
+  if cl and (x < EDGE or x > scr.W - EDGE) then
+    K.trail, K.calm, K.pend = nil, not K.turning and not K.moving, false
+    return true
+  end
+  if not tr then
+    K.trail = { x = x, y = y, at = now, px = x, py = y, pat = now }
+    if not K.turning and not K.moving and now - (K.moveAt or -10) > 0.5 then K.calm = true return true end
+    K.pend = K.calm
+    return not K.pend
+  end
+  if abs(x - tr.px) + abs(y - tr.py) > CALM + CALM_GO * (now - tr.pat) or abs(x - tr.x) + abs(y - tr.y) > CALM + CALM_GO * (now - tr.at) then
+    -- (moving: the camera turned)
+    tr.x, tr.y, tr.at = x, y, now
+    K.calm, K.pend = false, false
+  elseif now - tr.at >= CALM_FOR then
+    K.calm, K.pend = true, false
+  end
+  tr.px, tr.py, tr.pat = x, y, now
+  return not K.pend
 end
 
 -- a marker of flight master t, read: kept (for a first fix), into the filter
@@ -927,7 +1213,10 @@ end
 local function lose(now, why)
   local s = K.f.s
   K.found, K.doubts, K.hyps, K.best = false, 0, nil, nil
-  K.hint = { s[1], s[2], at = now, sd = min(doubtOf(K.f), 200) }
+  -- (its markers not believed: it's where you are, too, that's in doubt)
+  K.doors = nil
+  K.hint = { s[1], s[2], z = why ~= "lost" and K.f.P[I(3, 3)] < 400 and s[3] or nil, at = now, went = K.went,
+    sd = min(max(doubtOf(K.f), why == "lost" and 60 or 15), 200) }
   L.state, K.findingAt = "finding", now
   S.log(fmt("X,%.3f,%s", now - K.t0, why))
 end
@@ -935,10 +1224,13 @@ end
 local function use(t, x, y, cl, now)
   local sc = scr
   t.seen = now
-  local r = { t = t, at = now, d = K.zoom or 10, cl = cl, u = (x - sc.cx) / sc.F, v = (y - sc.cy) / sc.F, x = x - sc.cx, kind = "seen" }
+  local r = { t = t, at = now, d = K.zoom or 10, cl = cl, u = (x - sc.cx) / sc.F, v = (y - sc.cy) / sc.F, x = x - sc.cx, kind = "seen",
+    oa = K.oa, os = K.os }
   if cl then
     local ex, top, bottom = x < EDGE or x > sc.W - EDGE, y > sc.H - EDGE, y < EDGE
     r.kind = ex and ((top or bottom) and "corner" or "side") or top and "top" or bottom and "bottom" or "side"
+    -- (near a corner it goes round: off the edge itself)
+    if bottom and (y > INSET + 1 or abs(r.x) > BACK_END * (K.back or 580)) or top and y < sc.H - INSET - 1 then r.kind = "corner" end
   end
   local useful = r.kind ~= "side" and r.kind ~= "corner"
   K.recent[#K.recent + 1] = r
@@ -951,7 +1243,7 @@ local function use(t, x, y, cl, now)
     local m = K.mid
     K.rough = { wrap(atan2(t.y - m[2], t.x - m[1]) + atan(r.u * cos(0.35))), now }
   end
-  local scale = K.turning and PER * TURNING or PER
+  local scale = K.calm and PER or PER * TURNING
   if not K.found then
     if not useful then return end
     if not K.hyps then
@@ -984,15 +1276,40 @@ local function use(t, x, y, cl, now)
   forward(K.f, now, noise())
   if lostWay(K.f) then
     -- (the camera's way lost as it turned: taken again from this marker, where you are kept)
-    if anchor(K.f, r) then
-      K.counted = true
-      S.log(fmt("W,%.3f,%d", now - K.t0, t.id))
+    if useful and anchor(K.f, r) then
+      K.counted, K.wayAt = true, nil
+      S.log(fmt("W,%.3f,%d,%s", now - K.t0, t.id, r.kind))
+    elseif useful and now >= (K.nextWay or 0) and reway(now) then
+      K.counted, K.wayAt = true, nil
+    else
+      if now >= (K.nextWay or 0) then K.nextWay = now + 0.1 end
+      -- (none that tells it, a long while: found again, from where you were)
+      K.wayAt = K.wayAt or now
+      if now - K.wayAt > 4 then
+        K.wayAt = nil
+        lose(now, "way")
+      end
     end
     return
   end
+  K.wayAt = nil
   learnBack(r)
-  local m = look(K.f, r, scale)
+  local m = look(K.f, r, scale, true)
   if not m then return end
+  -- (far off, the camera thought still: it turned as the game's guide did, between this one and the last)
+  if m > SHIFT and not K.counted and K.calm then
+    local P = K.f.P
+    P[I(6, 6)], P[I(8, 8)], P[I(7, 7)] = P[I(6, 6)] + 4e-4, P[I(8, 8)] + 4e-4, P[I(7, 7)] + 0.1
+    -- (time and again: it may be you who aren't where you're thought to be - the markers read fast, to be found
+    -- from all at once)
+    K.odd = K.odd and now - K.oddAt < 2 and K.odd + 1 or 1
+    K.oddAt = now
+    if K.odd >= 3 then K.swift = max(K.swift or 0, now + 1.5) end
+  end
+  local spell = max(K.turnAt or 0, K.moveAt or 0)
+  if t.spell ~= spell then t.spell, t.looks = spell, 0 end
+  t.looks = t.looks + 1
+  m = look(K.f, r, scale, t.looks > TWICE)
   if m <= GATE then
     if not K.counted then
       K.counted, K.good, K.doubts = true, K.good + 1, 0
@@ -1000,6 +1317,8 @@ local function use(t, x, y, cl, now)
   elseif not K.counted then
     K.counted = true
     K.doubts = K.doubts + 1
+    -- (a second one not believed: the way the camera looks lost, before where you are is - taken again from the next)
+    if K.doubts == 2 or K.doubts == 4 then K.f.P[I(6, 6)] = K.f.P[I(6, 6)] + 0.1 end
     if K.doubts >= LOST then lose(now, "lost") end
   end
 end
@@ -1029,10 +1348,119 @@ local function learnLag(waited, now)
   if d then d.navLags = { unpack(lags) } end
 end
 
+-- anything moving you or the camera: a key that moves or turns you, a mouse button, the camera turned by the
+-- mouse, your speed
+local function stirring()
+  local keys = L.h.keys
+  if keys.f == 1 or keys.b == 1 or keys.l == 1 or keys.r == 1 or keys.tl == 1 or keys.tr == 1 or keys.auto == 1 then return true end
+  if plain(call(IsMouselooking)) == true or plain(call(IsMouseButtonDown, "LeftButton")) == true
+    or plain(call(IsMouseButtonDown, "RightButton")) == true then return true end
+  local spd = plain(call(GetUnitSpeed, "player"))
+  return type(spd) == "number" and spd > 0.05
+end
+
+-- what the game guided you to, put aside: anything at all
+local function something(s)
+  return type(s) == "table" and (s.kind ~= nil or s.waypoint == true or (type(s.quest) == "number" and s.quest > 0)) or false
+end
+
+local function pinNow()
+  local kind, id = call(C_SuperTrack.GetSuperTrackedMapPin)
+  return plain(kind), plain(id)
+end
+
+-- Blizzard's map open, or the Dungeon Journal's window: the game's guide is theirs (the journal finds you on its
+-- own map by it too)
+local function elsewhere()
+  for _, name in ipairs({ "WorldMapFrame", "ForeverDungeonJournalFrame" }) do
+    local f = rawget(_G, name)
+    if type(f) == "table" and type(f.IsShown) == "function" and plain(call(f.IsShown, f)) == true then return true end
+  end
+  return false
+end
+
+-- stopped for a while: for something the game guides you to now (yours, another addon's), or (map) for a map that
+-- wants its guide - what was put aside given back then
+local function pause(now, map)
+  if K.found and L.state == "found" and not K.test then L.note(L.key, K.f.s[1], K.f.s[2], K.f.s[3]) end
+  K.aside = K.saved
+  if map then
+    local kind, id = pinNow()
+    if kind == TAXI and K.cur and id == K.cur.id then L.h.giveBack(K.saved, { [id] = true }) end
+  end
+  K.yielded, L.state, K.sig, K.sigAt, K.rest = true, "paused", nil, now, nil
+  L.h.guide(true)
+  S.log(fmt("P,%.3f,%s", now - K.t0, map and "map" or "yours"))
+end
+
+-- on again: what the game guides you to now put aside (till you're out of the dungeon, or the map's closed: yours
+-- again then); from where you were, if you've hardly gone since
+local function resume(now)
+  local cur = K.cur and K.cur.id
+  local kind, id = pinNow()
+  local ours = kind == TAXI and id == cur
+  local was, s = K.aside, ours and K.aside or L.h.remember(cur and { [cur] = true } or {})
+  if type(s) ~= "table" then s = {} end
+  K.saved = s
+  if type(s.quest) == "number" and s.quest > 0 then call(C_SuperTrack.SetSuperTrackedQuestID, 0) end
+  if s.waypoint then call(C_SuperTrack.SetSuperTrackedUserWaypoint, false) end
+  L.h.guide(false)
+  K.yielded, K.foreignAt, K.rest, K.aside, K.swift = false, nil, nil, nil, now + 1
+  local p, _, sd = L.lastPlace(L.key, now, true)
+  K.good, K.doubts, K.hyps, K.best, K.recent = 0, 0, nil, nil, {}
+  if K.found and sd and sd < 12 then
+    local P = K.f.P
+    P[I(1, 1)], P[I(2, 2)], P[I(3, 3)], P[I(6, 6)] = P[I(1, 1)] + sd * sd, P[I(2, 2)] + sd * sd, P[I(3, 3)] + 9, P[I(6, 6)] + 1
+    K.f.at = now
+  else
+    K.found = false
+    K.hint = p and { p.x, p.y, z = p.z, at = now, went = K.went, sd = sd or 60 } or nil
+  end
+  L.state, K.findingAt = "finding", now
+  S.log(fmt("U,%.3f", now - K.t0))
+  nextOne(now)
+  -- (something new of yours, put aside: said once)
+  if L.follow and not ours and something(s) and not S.told
+    and not (was and was.quest == s.quest and was.waypoint == s.waypoint and was.kind == s.kind and was.id == s.id) then
+    S.told = true
+    if ns.say then ns.say("you're followed inside: the game's arrow waits till you're out of the dungeon (Settings: Follow you inside all the time)") end
+  end
+end
+
 local function step(now)
   if K.test then K.test.truth(now) end
   if L.mode ~= "sight" or not L.running then return end
-  if now < (K.holdUntil or 0) or K.yielded then return end
+  if now < (K.holdUntil or 0) then return end
+  if K.yielded then
+    -- (followed: on again once what the game guides you to has stood a moment, and no other map wants its guide)
+    if not L.follow or now < (K.retryAt or 0) then return end
+    K.retryAt = now + 0.1
+    local kind, id = pinNow()
+    local sig = fmt("%s:%s:%s:%s", tostring(kind), tostring(id), tostring(plain(call(C_SuperTrack.GetSuperTrackedQuestID))),
+      tostring(plain(call(C_SuperTrack.IsSuperTrackingUserWaypoint))))
+    if sig ~= K.sig or (not L.watching and elsewhere()) then K.sig, K.sigAt = sig, now end
+    if now - K.sigAt >= GRACE then resume(now) end
+    return
+  end
+  if L.follow and not L.watching and now >= (K.elseAt or 0) then
+    K.elseAt = now + 0.1
+    if elsewhere() then return pause(now, true) end
+  end
+  -- (followed, the map closed, found and nothing moving: none read till something stirs - a key, a mouse button, you
+  -- - or the marker moves without)
+  if K.rest then
+    local r = K.rest
+    local wake = L.watching or stirring()
+    if not wake and now >= r.next then
+      r.next = now + LOOK
+      local x, y = marker()
+      local kind, id = pinNow()
+      wake = not (kind == TAXI and K.cur and id == K.cur.id) or not x or abs(x - r.x) + abs(y - r.y) > 1.5
+    end
+    if not wake then return end
+    K.rest, K.f.at, K.trail, K.last, K.last2, K.odoAt = nil, now, nil, nil, nil, now
+    K.calm, K.pend = not L.watching and not stirring(), false
+  end
   local t = K.cur
   if not t then return nextOne(now) end
   local waited = now - K.curAt
@@ -1045,11 +1473,7 @@ local function step(now)
       return
     end
     K.foreignAt = K.foreignAt or now
-    if now - K.foreignAt > 0.15 then
-      K.yielded, L.state = true, "paused"
-      L.h.guide(true)
-      S.log(fmt("P,%.3f,%s", now - K.t0, g))
-    end
+    if now - K.foreignAt > 0.15 then pause(now) end
     return
   end
   K.foreignAt = nil
@@ -1068,8 +1492,23 @@ local function step(now)
   if not K.spdKnown then spd = (ahead ~= 0 or side ~= 0) and RUN or 0 end
   K.turning = ml or lb or rb or keys.tl == 1 or keys.tr == 1
   K.moving = spd > 0.05
-  if K.turning then K.turnAt = now end
+  if not K.calm and not K.pend then K.turnAt = now end
   if K.moving then K.moveAt = now end
+  -- how far you've gone, and which way, as the camera looks (ahead, to its left): for the markers read as you go
+  local gone = now - (K.odoAt or now)
+  K.odoAt, K.vel = now, nil
+  if gone > 0.5 then
+    K.went, K.strayAt = K.went + RUN * gone, now
+  elseif K.moving then
+    K.went = K.went + spd * gone
+    if (ahead ~= 0 or side ~= 0) and (ml or now - (K.leftAt or 0) > 2) then
+      local n = sqrt(ahead * ahead + side * side)
+      K.vel = { spd * ahead / n, spd * side / n }
+      K.oa, K.os = K.oa + K.vel[1] * gone, K.os + K.vel[2] * gone
+    else
+      K.strayAt = now
+    end
+  end
   local zoom = plain(call(GetCameraZoom))
   if type(zoom) == "number" then K.zoom = zoom end
   local x, y, cl = marker()
@@ -1087,7 +1526,7 @@ local function step(now)
       keys.auto == 1 and "A" or "", K.zoom or -1, spd))
   end
   if lb then K.leftAt = now end
-  if now >= (K.nextSpeed or 0) then
+  if now >= (K.nextSpeed or 0) and not K.pend then
     K.nextSpeed = now + 0.1
     -- (which way you go, where it's the way the camera looks: the keys held, the camera not turned
     -- away from you by the left mouse button a moment ago)
@@ -1100,7 +1539,7 @@ local function step(now)
       if off and not lostWay(f) then
         heading(f, spd, off)
         -- (the ground's slopes, walls slid along: not quite that way, nor that fast - a few yards in a while)
-        f.P[I(1, 1)], f.P[I(2, 2)] = f.P[I(1, 1)] + 0.02 * spd * spd * dt, f.P[I(2, 2)] + 0.02 * spd * spd * dt
+        f.P[I(1, 1)], f.P[I(2, 2)] = f.P[I(1, 1)] + SLIDE * spd * spd * dt, f.P[I(2, 2)] + SLIDE * spd * spd * dt
       elseif K.spdKnown then
         speed(f, spd)
       end
@@ -1111,7 +1550,7 @@ local function step(now)
         end
       end
       -- (nothing turns the camera: it doesn't turn - but after you as you go, a little)
-      if not K.turning then
+      if K.calm then
         hom[2] = 1
         update(f, -f.s[7], hom, K.moving and 0.3 or 0.003)
       end
@@ -1145,12 +1584,14 @@ local function step(now)
     if K.found then
       local this = fits(t, x, y)
       local that = K.prev and K.prev ~= t and fits(K.prev, x, y)
+      -- (how long the game's marker takes to turn well known: turned by then, whatever it fits)
+      local lagMax = #K.lags >= 3 and min(LAG_MAX, 3 * (K.lag or 0.03) + (that and 0.08 or 0.03)) or LAG_MAX
       if this and (not that or jumped or waited >= (K.lag or 0.03) + 0.02) then
         arrived = true
         if jumped and that == false and last then learnLag(waited, now) end
-      elseif that and waited < LAG_MAX then
+      elseif that and waited < lagMax then
         return
-      elseif waited >= LAG_MAX then
+      elseif waited >= lagMax then
         arrived = true
       end
     else
@@ -1165,6 +1606,7 @@ local function step(now)
     end
     if not arrived then return end
     K.arrived, K.arrivedAt = true, now
+    answered()
     S.log(fmt("A,%.3f,%d,%.3f", now - K.t0, t.id, waited))
     -- (its marker: its continent guided to from here)
     if not K.cont and t.c and K.status[t.c] ~= "ok" then
@@ -1172,16 +1614,19 @@ local function step(now)
       S.log(fmt("K,%.3f,%d,1", now - K.t0, t.c))
     end
   end
+  if not calmly(x, y, cl, now) then return end
   use(t, x, y, cl, now)
   if not K.found and now >= (K.nextFix or 0) then
     K.nextFix = now + 0.25
     fix(now)
-  elseif K.found and now >= (K.nextFix or 0) and now - (K.turnAt or -10) > 0.3 and now - (K.moveAt or -10) > 1 then
+  elseif K.found and now >= (K.nextFix or 0) and now - (K.turnAt or -10) > 0.3 then
     K.nextFix = now + 0.5
     refix(now)
   end
   -- (gone on so far, the way not known, that where you are is anyone's guess: found again)
-  if K.found and doubtOf(K.f) > 3 * SURE then lose(now, "far") end
+  if K.found then
+    if doubtOf(K.f) > 3 * SURE then lose(now, "far") end
+  end
   if K.found and L.state ~= "found" and K.good >= 4 and doubtOf(K.f) < SURE then
     L.state, L.foundAt = "found", now
   elseif L.state == "found" and not (K.found and doubtOf(K.f) < 1.5 * SURE) then
@@ -1197,11 +1642,24 @@ local function step(now)
     if d then d.navLags = nil end
     S.log(fmt("L,%.3f", now - K.t0))
   end
+  -- (followed: where you're found noted now and then - kept over a /reload, the map opening shows it at once)
+  if L.follow and L.state == "found" and now >= (K.noteAt or 0) then
+    K.noteAt = now + NOTE
+    local s = K.f.s
+    L.note(L.key, s[1], s[2], s[3])
+  end
   if K.found and now >= (K.nextLog or 0) then
     K.nextLog = now + 0.1
     local s = K.f.s
     S.log(fmt("E,%.3f,%.1f,%.1f,%.1f,%.2f,%.2f,%.4f,%.3f,%.4f,%.1f", now - K.t0, s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8],
       doubtOf(K.f)))
+  end
+  -- (the first place made sure of, you and the camera standing still a while: a door, most likely - Locate.door)
+  if K.found and not K.door and L.state == "found" and not K.test and not K.jump and doubtOf(K.f) < 5
+    and now - max(K.turnAt or -10, K.moveAt or -10) >= (L.watching and 1.5 or SETTLE_FOR - 0.05) then
+    K.door = true
+    local s = K.f.s
+    L.door(L.key, now, s[1], s[2], s[3], K.went + RUN * max(0, K.t0 - (L.cameIn or 0) - 1.5))
   end
   -- enough of this one: the next. While the camera turns, this one's kept, while it's well in sight (how
   -- far the camera turns is then seen as it goes, not guessed over the moment the marker takes to turn)
@@ -1210,9 +1668,33 @@ local function step(now)
   local last = K.recent[#K.recent]
   local useless = last and (last.kind == "side" or last.kind == "corner")
   local slow = (K.lag or 0.03) > SLOW
-  if useless or (K.samples >= 2 and now - K.arrivedAt >= (slow and 0.12 or DWELL)) then
+  -- (followed, the map closed, found well: a few a second only; stopped a moment ago, less sure, one or two not
+  -- believed: as fast as ever a while)
+  local quiet = L.follow and not L.watching and L.state == "found" and not slow
+  if quiet then
+    local stood = now - max(K.turnAt or -10, K.moveAt or -10)
+    if stood > 0 and stood < SETTLE_FOR or doubtOf(K.f) > DOUBT or K.doubts > 0 or K.jump or K.f.P[I(3, 3)] > 900
+      or K.f.P[I(6, 6)] > 0.01 then K.swift = max(K.swift or 0, now + 0.3) end
+    if stood >= SETTLE_FOR and now >= (K.swift or 0) and K.calm and not useless and K.arrived then
+      K.rest = { x = x, y = y, next = now + LOOK }
+      return
+    end
+    if now < (K.swift or 0) then quiet = false end
+  end
+  if quiet and (K.burst or 0) <= 0 then
+    local held = now - (K.burstAt or 0)
+    if held >= HOLD_MAX or (held >= HOLD and K.calm) then
+      K.burst = BURST - 1
+      nextOne(now)
+    elseif useless and now - K.arrivedAt >= HOLD_OFF then
+      nextOne(now)
+    end
+  elseif useless or (K.samples >= 2 and now - K.arrivedAt >= (slow and 0.12 or DWELL)) then
     local keep = slow and K.turning and not cl and abs(x - sc.cx) < sc.w * 0.3 and abs(y - sc.cy) < sc.h * 0.3 and now - K.arrivedAt < 3
-    if not keep then nextOne(now) end
+    if not keep then
+      K.burst, K.burstAt = quiet and K.burst - 1 or 0, now
+      nextOne(now)
+    end
   end
 end
 
@@ -1268,19 +1750,29 @@ function S.start(key, frames, continent, zmid, zspan, hint)
   if type(saved.quest) == "number" and saved.quest > 0 then call(C_SuperTrack.SetSuperTrackedQuestID, 0) end
   if saved.waypoint then call(C_SuperTrack.SetSuperTrackedUserWaypoint, false) end
   L.h.guide(false)
+  K.rest, K.retryAt, K.noteAt, K.elseAt, K.aside, K.swift, K.jump, K.odd, K.wayAt, K.calm = nil, 0, 0, 0, nil, 0, nil, nil, nil, true
+  K.oa, K.os, K.went, K.odoAt, K.strayAt, K.vel, K.lead, K.door, K.nextWay, K.blamed = 0, 0, 0, nil, nil, nil, nil, nil, 0, {}
   K.found, K.good, K.doubts, K.yielded, K.holdUntil, K.hyps, K.best, K.nextSift = false, 0, 0, false, 0, nil, nil, 0
   K.anySeen, K.silent, K.findingAt, K.foreignAt, K.seenAt = false, 0, now, nil, nil
   K.cur, K.prev, K.last, K.rough, K.recent, K.turnN, K.aroundAt = nil, nil, nil, nil, {}, 0, 0
   K.turnAt, K.moveAt, K.nextFix, K.nextSpeed, K.nextLog, K.shown, K.judges = nil, nil, 0, 0, 0, nil, nil
   K.hint = hint
   local k = L.kept
-  if not K.hint and k and k.key == key and now - k.at < KEEP then K.hint = { k.x, k.y, at = k.at } end
+  if not K.hint and k and k.key == key and now - k.at < KEEP then K.hint = { k.x, k.y, z = k.z, at = k.at } end
   L.kept = nil
   -- (where you were found last in here, and how far you've gone since: one start to find you from - only
   -- one: a boss's pull, a portal, aren't in how far you've gone)
   local last, _, sd = L.lastPlace(key, now, true)
   if not hint and last and sd and not (K.hint and K.hint.at and RUN * (now - K.hint.at) < sd) then
-    K.hint = { last.x, last.y, at = now, sd = sd }
+    K.hint = { last.x, last.y, z = last.z, at = now, went = 0, sd = sd }
+  end
+  -- (come in a moment ago: by one of the doors)
+  K.doors = nil
+  local doors, ago = nil, nil
+  if not K.hint then doors, ago = L.doors(key, now) end
+  if doors then
+    K.doors = {}
+    for i, q in ipairs(doors) do K.doors[i] = { q[1], q[2], z = q[3], at = now, went = 0, sd = 15 + RUN * ago } end
   end
   K.t0 = now
   K.logFrames = (db() and db().navLogOn or K.test) and true or false
@@ -1330,15 +1822,22 @@ function S.stop()
     if L.state == "found" then L.note(L.key, s[1], s[2], s[3]) end
   end
   -- (ours let go of, yours given back - unless something else has been guided to meanwhile: left as it is)
-  if not K.yielded then
-    local kind, id = call(C_SuperTrack.GetSuperTrackedMapPin)
-    if plain(kind) == TAXI and K.mine[plain(id)] then call(C_SuperTrack.ClearSuperTrackedMapPin) end
-    L.h.giveBack(K.saved, K.mine)
+  local kind, id = pinNow()
+  local aside, mine = K.yielded and K.aside or K.saved, K.mine
+  local give = not K.yielded or (kind == TAXI and K.cur and id == K.cur.id)
+  L.running, L.key, L.state, L.mode = false, nil, "off", nil
+  if give then
+    if kind == TAXI and mine[id] then call(C_SuperTrack.ClearSuperTrackedMapPin) end
+    L.h.giveBack(aside, mine)
   end
   L.h.guide(true)
-  L.running, L.key, L.state, L.mode = false, nil, "off", nil
-  K.found, K.yielded, K.saved, K.cur, K.shown = false, false, nil, nil, nil
+  K.found, K.yielded, K.saved, K.aside, K.cur, K.shown, K.rest, K.jump = false, false, nil, nil, nil, nil, nil, nil
   S.log(fmt("Q,%.3f", GetTime() - (K.t0 or 0)))
+end
+
+-- the map opened, followed: stopped for something else, on again at once
+function S.claim()
+  if L.mode == "sight" and L.running and K.yielded then resume(GetTime()) end
 end
 
 -- which way you face: the way you go (turned back by the keys you hold: backwards, sideways); standing,

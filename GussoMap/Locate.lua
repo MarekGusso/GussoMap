@@ -4,14 +4,17 @@
 -- dungeon; every distance read goes into a Kalman filter (where you are, your height, which way and how
 -- fast you go) at once, and so does the game's word on your speed (GetUnitSpeed: standing still, or how
 -- fast you run). Found in under a second, then many times a second.
--- It runs while the dungeon's map is open: what the game guided you to is put aside and its guide on the
--- screen hidden, both back as the map closes. Guided to something else meanwhile (by you, or another
--- addon), it stops measuring and leaves that be. The place found is kept a while, for the next opening -
+-- It runs while the dungeon's map is open - or, followed all the time (the setting: L.follow, Dungeon.lua),
+-- from the moment you're in the dungeon till you leave it, the map closed too: what the game guided you to
+-- is put aside and its guide on the screen hidden, both back as the map closes (as you leave). Guided to
+-- something else meanwhile (by you, or another addon), it stops measuring and leaves that be; followed, that's
+-- put aside too a moment later, till you leave (Sight.lua). The place found is kept a while, for the next opening -
 -- and, while you stay in the dungeon, where you were found last with how far you've gone since (L.lastPlace):
 -- the map opening again shows it at once, and you're found from there.
 -- Flight masters the game won't guide to from there are dropped, and remembered.
 -- Since Forever 1.60.1 (build 71309) the game gives no distance inside: then it goes by sight (Sight.lua: where
--- the navigation's marker stands on the screen), from then on till a /reload.
+-- the navigation's marker stands on the screen), from then on - in that build of the game, remembered: by
+-- sight at once the next time, no flight master tried for a distance first.
 --   Locate.start(key, frames, continent, zmid, zspan) -> started (zmid, zspan: the dungeon's height, when
 --   it's known, and how far from it you may be);  Locate.stop();  Locate.get(now) -> x, y, z, facing
 --   (yards: x north, y west; facing as GetPlayerFacing's, nil while it isn't known) | nil (not found);
@@ -19,6 +22,8 @@
 --   master answers)
 --   Locate.note(key, x, y, z) (found there: kept);  Locate.lastPlace(key, now, any) -> place { x, y, z },
 --   seconds since, yards you may be from it now (nil: not known) | nil
+--   Locate.claim() (the map opened: on again at once);  Locate.guiding() (the game's guide turned by us now)
+--   Locate.follow, Locate.watching (set by Dungeon.lua: followed all the time; the dungeon's map open on it)
 
 local _, ns = ...
 local plain, call, isSecret = ns.plain, ns.call, ns.isSecret
@@ -293,12 +298,19 @@ local function mark(id, ok)
   if not ok then markedNow[id] = true end
 end
 
+-- the game's build (GetBuildInfo's second): where it gave no distance inside, it won't in the same build
+local function build()
+  local ok, _, b = pcall(GetBuildInfo)
+  b = ok and plain(b) or nil
+  return b ~= nil and tostring(b) or nil
+end
+
 -- the game gives no distance at all, to any flight master: since Forever 1.60.1 (build 71309) it gives
--- none where it keeps where you are from addons - in a dungeon. Given up on till a /reload; the flight
--- masters aren't to blame (their marks let go of), the game's guide given back
+-- none where it keeps where you are from addons - in a dungeon. Given up on, in this build of the game
+-- (remembered); the flight masters aren't to blame (their marks let go of), the game's guide given back
 local function blocked()
   local d = db()
-  if d then d.taxiBad = nil end
+  if d then d.taxiBad, d.navBlocked = nil, build() end
   local ctx = L.ctx
   L.stop()
   L.blocked, L.state = true, "blocked"
@@ -570,11 +582,77 @@ function L.available()
     and C_Navigation.GetDistance ~= nil and ns.TaxiSpots ~= nil
 end
 
+-- the older dungeons: how high they lie (yards: from the lowest creature in them to the highest; Forever's own
+-- have their maps' heights), and where you're put as you come in (x north, y west, height)
+local PLACES = {
+  [33] = { 74, 156, { -228, 2111, 77 } },   -- Shadowfang Keep
+  [34] = { -36, -16, { 49, 0, -16 } },   -- The Stockade
+  [36] = { 1, 62, { -15, -385, 62 } },   -- The Deadmines
+  [43] = { -119, -28, { -158, 132, -74 } },   -- Wailing Caverns
+  [47] = { 47, 87, { 1942, 1544, 83 } },   -- Razorfen Kraul
+  [48] = { -77, -18, { -150, 107, -40 } },   -- Blackfathom Deeps
+  [70] = { -57, -26, { -229, 46, -46 }, { -213, 382, -39 } },   -- Uldaman
+  [90] = { -332, -151, { -329, -3, -153 }, { -734, 2, -249 } },   -- Gnomeregan
+  [109] = { -190, -53, { -316, 100, -132 } },   -- Sunken Temple
+  [129] = { 23, 64, { 2594, 1111, 51 } },   -- Razorfen Downs
+  [189] = { -8, 33, { 1687, 1050, 19 }, { 853, 1319, 19 }, { 1608, -319, 19 }, { 254, -207, 19 } },   -- Scarlet Monastery
+  [209] = { 8, 55, { 1213, 842, 9 } },   -- Zul'Farrak
+  [229] = { -19, 123, { 78, -227, 50 } },   -- Blackrock Spire
+  [230] = { -121, -34, { 457, 34, -68 } },   -- Blackrock Depths
+  [249] = { -90, -5, { 31, -54, -5 } },   -- Onyxia's Lair
+  [289] = { 70, 141, { 191, 126, 137 } },   -- Scholomance
+  [309] = { -15, 161, { -11917, -1244, 93 } },   -- Zul'Gurub
+  [329] = { 115, 196, { 3591, -3643, 138 }, { 3393, -3395, 143 }, { 3393, -3364, 143 } },   -- Stratholme
+  [349] = { -209, 52, { 1017, -459, -43 }, { 755, -618, -33 } },   -- Maraudon
+  [389] = { -64, 8, { 1, -8, -16 } },   -- Ragefire Chasm
+  [409] = { -228, -105, { 1092, -467, -105 } },   -- Molten Core
+  [429] = { -120, 41, { 47, -154, -3 }, { -203, -323, -3 }, { 11, -837, -32 }, { -66, 160, -3 }, { 33, 159, -3 }, { 255, -19, -3 } },   -- Dire Maul
+  [469] = { 397, 483, { -7672, -1107, 397 } },   -- Blackwing Lair
+  [509] = { -65, 106, { -8437, 1519, 32 } },   -- Ruins of Ahn'Qiraj
+  [531] = { -113, 145, { -8221, 2014, 129 } },   -- Temple of Ahn'Qiraj
+}
+
+-- where you came in, most likely, when it's not long ago: this dungeon's doors, as known, and as found before
+-- (GussoMapDB.navDoors: where you were found first, coming in) - and how long ago
+local HERE_FOR = 15      -- seconds after the loading screen the place found first is taken for a door
+function L.doors(key, now)
+  if not L.cameIn or now - L.cameIn > 60 then return end
+  local list = {}
+  local p, d = PLACES[key], db()
+  for i = 3, p and #p or 0 do list[#list + 1] = p[i] end
+  local own = d and type(d.navDoors) == "table" and d.navDoors[tostring(key)]
+  for _, q in ipairs(type(own) == "table" and own or {}) do
+    if type(q) == "table" and tonumber(q[1]) and tonumber(q[2]) then list[#list + 1] = q end
+  end
+  if #list > 0 then return list, now - L.cameIn end
+end
+
+-- found, a moment after you came in, went yards from where you did: a door, where none's known there
+function L.door(key, now, x, y, z, went)
+  local d = db()
+  if not (d and L.cameIn) or now - L.cameIn > HERE_FOR or went > 20 then return end
+  for _, q in ipairs(L.doors(key, now) or {}) do
+    if (q[1] - x) ^ 2 + (q[2] - y) ^ 2 < 60 * 60 then return end
+  end
+  d.navDoors = type(d.navDoors) == "table" and d.navDoors or {}
+  local own = type(d.navDoors[tostring(key)]) == "table" and d.navDoors[tostring(key)] or {}
+  if #own >= 8 then table.remove(own, 1) end
+  own[#own + 1] = { math.floor(x + 0.5), math.floor(y + 0.5), z and math.floor(z + 0.5) or nil }
+  d.navDoors[tostring(key)] = own
+end
+
 -- key: the dungeon (its mapID); frames: its floors' boxes (DungeonFrames.lua, DungeonTiles.lua), for its
 -- middle; continent of its entrance (0, 1); zmid, zspan: its height, when that's known
 function L.start(key, frames, continent, zmid, zspan)
   if L.running and L.key == key then return true end
   if L.running then L.stop() end
+  local p = PLACES[key]
+  if p and not zmid then zmid, zspan = (p[1] + p[2]) / 2, (p[2] - p[1]) / 2 + 20 end
+  -- (none given in this build of the game before: by sight at once)
+  if not L.blocked then
+    local d, b = db(), build()
+    if d and b and d.navBlocked == b then L.blocked = true end
+  end
   -- (the game gives no distance inside any more: by sight - Sight.lua)
   if L.blocked then return ns.Sight ~= nil and ns.Sight.start(key, frames, continent, zmid, zspan) end
   if not L.available() or type(frames) ~= "table" then return false end
@@ -639,11 +717,26 @@ function L.stop()
     L.note(L.key, X[1], X[2], X[3])
   end
   -- (yours given back, unless you've had the game guide you to something else meanwhile)
-  giveBack(not yielded and saved or nil)
-  guide(true)
+  local yours = not yielded and saved or nil
   L.running, L.key, L.state, saved, found, yielded = false, nil, "off", nil, false, false
   shown = nil
+  giveBack(yours)
+  guide(true)
 end
+
+-- the map opened where you're followed (the setting): finding you, stopped for something else the game was
+-- turned to, taken up again at once (by distance: started anew)
+function L.claim()
+  if L.mode == "sight" then return ns.Sight.claim() end
+  if L.running and yielded and L.ctx then
+    local ctx = L.ctx
+    L.stop()
+    L.start(unpack(ctx, 1, 5))
+  end
+end
+
+-- the game's guide is turned by us now (not stopped for something else)
+function L.guiding() return L.running and L.state ~= "paused" end
 
 ---------------------------------------------------------------------------------------------------
 -- where you were found last in this dungeon, for as long as you stay in it (a loading screen forgets it, a
@@ -685,14 +778,19 @@ mover:SetScript("OnUpdate", function()
   end
 end)
 mover:RegisterEvent("PLAYER_ENTERING_WORLD")
-mover:SetScript("OnEvent", function(_, _, _, reload)
+mover:RegisterEvent("PLAYER_LOGOUT")
+mover:SetScript("OnEvent", function(_, event, login, reload)
+  -- (out of the game, or a /reload: what the game guided you to given back)
+  if event == "PLAYER_LOGOUT" then return L.stop() end
+  -- (through a door, not into the game or by a /reload: you're at one of the dungeon's)
+  L.cameIn = not login and not reload and GetTime() or nil
   local d = db()
   if not d then return end
   if reload and type(d.navLast) == "table" then
     movedAt = GetTime()
     mover:Show()
   else
-    d.navLast = nil
+    d.navLast, L.kept = nil, nil
   end
 end)
 -- where you were found last in this dungeon (key), how long ago, how far you may be from it now (5 yards

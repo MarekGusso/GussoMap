@@ -1802,6 +1802,9 @@ check(not D.frame:IsShown(), "outside: the world")
 -- where you are inside (Locate.lua): the game's navigation to flight masters, a moment each, read; you
 -- found from their distances, the arrow where you are on the floor you're on, the map after you as you go
 ---------------------------------------------------------------------------------------------------
+-- (while the map is open only, as before 2.20.0: followed all the time - the setting - further on)
+check(GussoMapDB.dungeonFollow == true, "followed all the time inside: on at first")
+GussoMapAPI.Set("dungeonFollow", false)
 do
   local Loc = ns.Locate
   local frames = ns.DungeonFrames and ns.DungeonFrames[329]
@@ -2465,6 +2468,219 @@ do
   M.instance, M.instanceKind, M.instanceID = false, nil, nil
   M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
   M.fire("PLAYER_ENTERING_WORLD")
+end
+
+-- followed all the time inside (the setting, on at first - 2.20.0): finding you starts a moment after you come
+-- into a dungeon, the map closed, and goes on as it opens and closes: the map opens on you, on your floor, at once.
+-- Standing, the map closed, the game's guide isn't turned at all. What the game guides you to (as you come in, or
+-- later) is put aside till you're out; Blizzard's map open has its guide to itself. By sight at once, the build of
+-- the game known to give no distance
+do
+  local Loc = ns.Locate
+  local K = ns.Sight._t.K
+  M.tick(0.1, 15)
+  GussoMapAPI.Set("dungeonFollow", true)
+  GetBuildInfo = function() return "1.60.1", "71309", "Dec 1 2026", 16001 end
+  M.taxi = ns.TaxiSpots
+  M.navBlocked, M.navLag, M.noMarker = true, 0.015, nil
+  M.stQuest, M.tracked = 10, false                -- (a quest of yours the game guides you to, as you come in)
+  M.instance, M.instanceKind, M.instanceID = true, "party", 329
+  M.best, M.pos, M.facing, M.speed = nil, nil, nil, 0
+  M.inside = { 3500, -3300, 130 }
+  M.cam = { yaw = 2.6, pitch = -0.22, zoom = 12 }
+  GussoMapDB.taxiBad, GussoMapDB.navBlocked, GussoMapDB.navLags, Loc.kept, Loc.blocked = nil, nil, nil, nil, nil
+  K.lags = {}
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD", false, false)
+  M.tick(0.02, 3)
+  check(not Loc.running, "into a dungeon: not at once (the loading screen)")
+  M.tick(0.1, 10)
+  check(Loc.running and Loc.follow and not f:IsShown(), "a moment later: followed, the map closed")
+  for _ = 1, 400 do
+    M.tick(0.02)
+    if Loc.mode == "sight" then break end
+  end
+  check(Loc.mode == "sight" and GussoMapDB.navBlocked == "71309", "no distance from the game: by sight, and remembered for its build")
+  check(M.stQuest == nil and M.nav.kind == 2 and M.navAlpha[1] == 0 and M.navAlpha[2] == 0,
+    "the map closed: yours put aside, the game's arrow hidden")
+  -- the camera turned now and then, still between: found, the map closed
+  local t0 = M.now
+  local function steps(dt)
+    local t = (M.now - t0) % 3
+    M.mouselook = t < 1.4
+    M.buttons = { RightButton = M.mouselook }
+    if M.mouselook then M.cam.yaw = M.cam.yaw + 0.8 * dt end
+  end
+  local function find(secs)
+    for _ = 1, secs * 50 do
+      steps(0.02)
+      M.tick(0.02)
+      if Loc.state == "found" then break end
+    end
+    M.mouselook, M.buttons = false, nil
+    return Loc.state == "found"
+  end
+  check(find(20), ("found with the map closed, in %.1f s"):format(M.now - t0))
+  M.tick(0.02, 150)
+  GussoMapDB.navDoors = nil
+  local function offBy()
+    local x, y = Loc.get(M.now)
+    return x and math.sqrt((x - M.inside[1]) ^ 2 + (y - M.inside[2]) ^ 2) or 999
+  end
+  -- standing, the map closed: the game's guide left alone
+  local turns = M.navSwitches
+  M.tick(0.02, 100)
+  check(Loc.state == "found" and M.navSwitches == turns and offBy() < 3,
+    ("standing, the map closed: the game's guide not turned, still found (%.1f yards off)"):format(offBy()))
+  -- the map opened: you on it at once, on your floor, not faded
+  GussoMap_Toggle()
+  M.tick(0.02)
+  check(D.frame:IsShown() and D.you.shown and not D.you.faded and D.you.alpha == 1 and D.floorIdx == 1 and not D.where.shown,
+    "the map opened: you on it at once")
+  turns = M.navSwitches
+  M.tick(0.02, 50)
+  check(M.navSwitches - turns > 8, ("the map open: the markers read all the time (%d turns a second)"):format(M.navSwitches - turns))
+  -- closed: followed on, yours still put aside
+  f:Hide()
+  M.tick(0.02, 3)
+  check(Loc.running and Loc.state == "found" and M.stQuest == nil and M.navAlpha[1] == 0, "closed: followed on, yours still put aside")
+  -- running, the map closed: followed, the guide turned a few times a second
+  local function run(secs)
+    local heading = M.cam.yaw
+    MoveForwardStart()
+    M.speed = 7
+    for _ = 1, secs * 50 do
+      M.inside[1], M.inside[2] = M.inside[1] + 7 * 0.02 * math.cos(heading), M.inside[2] + 7 * 0.02 * math.sin(heading)
+      M.tick(0.02)
+    end
+    MoveForwardStop()
+    M.speed = 0
+  end
+  turns = M.navSwitches
+  run(4)
+  local rate = (M.navSwitches - turns) / 4
+  check(rate >= 2 and rate <= 9, ("running, the map closed: the game's guide turned %.1f times a second"):format(rate))
+  check(Loc.state == "found" and offBy() < 6, ("... and you're followed (%.1f yards off)"):format(offBy()))
+  M.tick(0.02, 60)
+  check(offBy() < 3, ("stopped: %.1f yards off"):format(offBy()))
+  local last = GussoMapDB.navLast
+  check(type(last) == "table" and math.abs(last.x - M.inside[1]) < 6 and math.abs(last.y - M.inside[2]) < 6,
+    "where you're found: noted as you go")
+  -- no marker at all a while (the screen hidden): no flight master marked bad for it, found again after
+  M.noMarker = true
+  run(0.5)
+  M.tick(0.02, 400)
+  M.noMarker = nil
+  check(GussoMapDB.taxiBad == nil, "no marker a while: no flight master marked bad for it")
+  check(find(20) and offBy() < 12, ("markers again: found (%.1f yards off)"):format(offBy()))
+  M.tick(0.02, 60)
+  -- you have the game guide you to a quest: put aside too, once it's stood a moment - said once
+  local said = #M.chat
+  C_SuperTrack.SetSuperTrackedQuestID(55)
+  M.nav = {}
+  M.tick(0.02, 30)
+  check(Loc.running and Loc.state == "paused" and M.navAlpha[2] == 1 and M.stQuest == 55, "yours: following stops at first, the game's arrow shown")
+  M.tick(0.02, 60)
+  check(Loc.state ~= "paused" and M.stQuest == nil and M.nav.kind == 2 and M.navAlpha[1] == 0, "a moment later: put aside, followed on")
+  local function told()
+    local n = 0
+    for i = said + 1, #M.chat do if M.chat[i]:find("waits till you're out", 1, true) then n = n + 1 end end
+    return n
+  end
+  check(told() == 1, "... and said so")
+  M.tick(0.02, 50)
+  check(Loc.state == "found" and offBy() < 6, "still where you are")
+  C_SuperTrack.SetSuperTrackedQuestID(56)
+  M.nav = {}
+  M.tick(0.02, 120)
+  check(Loc.state ~= "paused" and M.stQuest == nil and told() == 1, "another one: put aside, not said again")
+  -- Blizzard's own map open: its guide left to it, yours back meanwhile; closed: followed on
+  local blizz, open = rawget(_G, "WorldMapFrame"), true
+  WorldMapFrame = { IsShown = function() return open end }
+  M.tick(0.02, 12)
+  check(Loc.state == "paused" and M.stQuest == 56 and M.nav.kind == nil and M.navAlpha[2] == 1, "Blizzard's map open: its guide left to it, yours back")
+  M.tick(0.02, 150)
+  check(Loc.state == "paused" and M.stQuest == 56, "... as long as it's open")
+  open = false
+  M.tick(0.02, 70)
+  check(Loc.running and Loc.state ~= "paused" and M.stQuest == nil and M.nav.kind == 2, "closed: followed on")
+  WorldMapFrame = blizz
+  M.tick(0.02, 40)
+  check(Loc.state == "found" and offBy() < 6, "still where you are")
+  -- out of the game (or a /reload): yours given back; in again by a /reload: by sight at once, from where you were
+  M.fire("PLAYER_LOGOUT")
+  check(not Loc.running and M.stQuest == 56 and M.nav.kind == nil, "out of the game: yours given back")
+  Loc.blocked, D.following = nil, nil
+  D.follow()
+  check(Loc.running and Loc.mode == "sight" and M.stQuest == nil, "after a /reload: by sight at once (no distance in this build, remembered)")
+  check(find(5) and offBy() < 12, ("... found (%.1f yards off)"):format(offBy()))
+  -- the setting off inside: stopped, yours given back; on again: followed
+  GussoMapAPI.Set("dungeonFollow", false)
+  check(not Loc.running and not Loc.follow and M.stQuest == 56 and M.nav.kind == nil and M.navAlpha[1] == 0.6,
+    "the setting off: stopped, yours given back, the game's arrow back")
+  GussoMapAPI.Set("dungeonFollow", true)
+  check(Loc.running and Loc.follow and M.stQuest == nil, "on again: followed")
+  M.tick(0.02, 20)
+  -- out of the dungeon: stopped, yours given back, where you were found in it forgotten
+  M.instance, M.instanceKind, M.instanceID, M.inside = false, nil, nil, nil
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD", false, false)
+  M.tick(0.1, 15)
+  check(not Loc.running and not Loc.follow and M.stQuest == 56 and M.nav.kind == nil and M.navAlpha[1] == 0.6
+    and GussoMapDB.navLast == nil, "out of the dungeon: stopped, yours given back")
+  check(#M.errors == 0, "no errors")
+
+  -- a dungeon's doors: found at once from the one you came in by; one not known learnt
+  M.stQuest = nil
+  M.instance, M.instanceKind, M.instanceID = true, "party", 329
+  M.best, M.pos, M.facing = nil, nil, nil
+  M.inside = { 3393, -3390, 143 }
+  M.cam = { yaw = 1.6, pitch = -0.55, zoom = 15 }      -- (looking down: every flight master ahead off the screen's top)
+  M.fire("PLAYER_ENTERING_WORLD", false, false)
+  t0 = M.now
+  for _ = 1, 200 do
+    M.tick(0.02)
+    if Loc.state == "found" then break end
+  end
+  check(Loc.state == "found" and M.now - t0 < 5 and offBy() < 6, ("in by a door: found standing there, in %.1f s (%.1f yards off)"):format(M.now - t0, offBy()))
+  M.tick(0.02, 60)
+  check(GussoMapDB.navDoors == nil, "... a door known already")
+  Loc.stop()
+  D.following = nil
+  M.inside = { 3700, -3150, 130 }
+  M.cam = { yaw = -1.5, pitch = -0.2, zoom = 15 }
+  GussoMapDB.navLast = nil
+  Loc.kept, Loc.cameIn = nil, M.now
+  D.follow()
+  check(find(12) and offBy() < 12, "in by one that isn't known: found")
+  M.tick(0.02, 100)
+  local own = GussoMapDB.navDoors and GussoMapDB.navDoors["329"]
+  check(own and #own == 1 and math.abs(own[1][1] - 3700) < 10 and math.abs(own[1][2] + 3150) < 10, "... and learnt")
+  GussoMapDB.navDoors = nil
+  -- the floor you're on, the map closed: by your height, where they lie one over another (Blackrock Depths)
+  local trk = D.trk
+  local get, st = Loc.get, Loc.state
+  local at = { 700, -100, -100 }
+  Loc.get = function() return at[1], at[2], at[3], 0 end
+  M.instanceID = 230
+  D.following, trk.key, trk.idx, trk.inst = 230, nil, nil, nil
+  M.tick(0.1, 5)
+  local low = trk.idx
+  at[3] = -40
+  M.tick(0.1, 5)
+  check(low == 1 and trk.idx == 2, ("the floor kept track of by your height: %s, then %s"):format(tostring(low), tostring(trk.idx)))
+  Loc.get, Loc.state = get, st
+  M.instance, M.instanceKind, M.instanceID, M.inside = false, nil, nil, nil
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD", false, false)
+  M.tick(0.1, 15)
+  check(not Loc.running and trk.key == nil, "out: no floor kept")
+  check(#M.errors == 0, "no errors")
+  GussoMapAPI.Set("dungeonFollow", false)
+  GetBuildInfo = nil
+  Loc.blocked, Loc.state, Loc.kept, Loc.cameIn = nil, "off", nil, nil
+  GussoMapDB.navBlocked = nil
+  M.navBlocked, M.stQuest = nil, nil
 end
 
 -- the dungeon's map zoomed by the wheel (round the cursor), moved by a drag, never off it; Shift+wheel

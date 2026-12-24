@@ -106,7 +106,7 @@ SuperTrackedFrame = { SetTargetAlphaForState = function(_, state, a) M.navAlpha[
 -- the navigation's marker on the screen (what Sight.lua reads, Forever 1.60.1 on): M.cam = { yaw, pitch (up), zoom }
 -- the camera's, turning round 2 yards above you (M.inside); the screen UIParent's (1920 x 1080, scale 1), its angle
 -- of view top to bottom 0.6 x cameraFov (M.fov) x M.camK; a marker off it pinned to its edge (8 in) as measured in
--- the game: above or below the screen along the line from its middle, to a side straight across; behind the camera
+-- the game: above or below the screen along the line from its middle (nearly), to a side straight across; behind the camera
 -- to the bottom edge, as far from its middle as the way to it is from straight behind ((W/2 - 3) / (pi/2) a radian);
 -- turned to the map pin guided to M.navLag after it's turned (the game: the next frame)
 M.cam, M.camK, M.fov = { yaw = 0, pitch = -0.25, zoom = 12 }, 1, 90
@@ -141,8 +141,9 @@ local function markerOf(id)
   local dx, dy = F * X / Z, F * Y / Z
   if math.abs(dx) <= hw and math.abs(dy) <= hh then return 960 + dx, 540 + dy, false end
   if math.abs(dy) / hh >= math.abs(dx) / hw then
+    -- (about along that line: a little further out, the further off the screen)
     local k = hh / math.abs(dy)
-    return 960 + dx * k, 540 + dy * k, true
+    return 960 + pin(dx * k * (1 + 8 / hh * (1 - k)), -hw, hw), 540 + dy * k, true
   end
   return dx > 0 and 1912 or 8, pin(540 + dy, 8, 1072), true
 end

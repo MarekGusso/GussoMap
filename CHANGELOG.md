@@ -2,6 +2,15 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.20.0
+
+- Inside a dungeon or raid, Gusso Map now follows you all the time, not only while the map is open. It opens on you at once, on the floor you're on – also when you've gone up or down, or into another part of the dungeon, since you last looked. A setting turns it off (Settings: *Follow you inside all the time*): then it looks for you while the map is open, as before.
+- To follow you, the game's navigation is turned to flight masters a few times a second as you move, and left alone while you stand still. Whatever you have the game guide you to – a quest, your waypoint – waits till you're out of the dungeon, and a quest you pick up inside is navigated to once you're out. While Blizzard's map is open, the navigation is yours.
+- Coming in by a dungeon's door you're found standing there, usually in a second or two – without turning the camera round first. Doors it doesn't know yet it learns the first time.
+- Where floors lie one over another (Blackrock Depths, Blackrock Spire, Scholomance), your height tells which one you're on.
+- Finding you is steadier: it holds while you run and turn the camera, look far down, slide along a wall or have it push the camera in, and it's closer to where you are.
+- A flight master isn't left out any more because the screen was hidden for a moment (a cinematic, say).
+
 ## 2.19.0
 
 - In a battleground or an arena, **M** opens Blizzard's map: it shows the battleground, you, your team and the flags. The game tells addons nothing of where you are in a battleground, so Gusso Map couldn't show you there – it showed the world, without you. Out of it, M opens Gusso Map again. A setting turns it off (Settings: *M opens Blizzard's map in battlegrounds*); `/gmap` still opens Gusso Map anywhere.

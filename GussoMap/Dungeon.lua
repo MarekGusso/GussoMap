@@ -29,6 +29,7 @@ local plain, call, clamp, sound = ns.plain, ns.call, ns.clamp, ns.sound
 
 ns.DEFAULTS.dungeonInside = true
 ns.DEFAULTS.dungeonLocate = true
+ns.DEFAULTS.dungeonFollow = true
 ns.DEFAULTS.dungeonTab = "bosses"
 
 local D = { rows = {}, pins = {}, spots = {}, expanded = {} }
@@ -546,10 +547,14 @@ end
 -- the floor you're on: by the name of the map you're on, or of the place (and the places on each floor,
 -- DungeonFrames.lua), or its place among the game's floors. wing: the wing you're in - in one with floors
 -- of its own, one of those (its only one, where nothing says which)
+-- (followed all the time, that's known already: D.trk)
+local trk = { at = 0, seen = -10 }
+D.trk = trk
 function D.hereFloor(floors, key, wing)
   if not floors then return end
-  if floors.tiled then return floors.tiled end
   local own, nOwn = ownFloors(floors, wing)
+  if trk.key == key and trk.floors == floors and trk.idx and GetTime() - trk.seen < 3 and (not own or own[trk.idx]) then return trk.idx end
+  if floors.tiled then return floors.tiled end
   local i = D.namedFloor(floors, key)
   if not own or (i and own[i]) then return i end
   if nOwn == 1 then
@@ -817,7 +822,7 @@ function D.build()
   you.halo:Hide()
   D.you = you
   f:SetScript("OnHide", function()
-    if ns.Locate then ns.Locate.stop() end
+    D.stopLocate()
     you:Hide()
   end)
 
@@ -1298,10 +1303,18 @@ function D.toPicture(fr, x, y)
   return u, v
 end
 
--- the floor you're on: of the floors whose picture has you, the one the game's name for the place says,
--- else the one shown, else the smallest
-function D.floorAt(x, y)
-  local floors, frames, here = D.floors, D.frames, {}
+-- the heights of the floors that lie one over another, where the game's names for the places on them don't tell
+-- them apart (yards, from the heights their creatures stand at; two that share a height both have it)
+local FLOOR_Z = {
+  [229] = { { -60, -2 }, { -2, 29 }, { 27, 47 }, { 45, 66 }, { 58, 90 }, { 68, 104 }, { 104, 160 } },   -- Blackrock Spire
+  [230] = { { -140, -64 }, { -68, 0 } },                                          -- Blackrock Depths
+  [289] = { { 119, 170 }, { 99, 121 }, { 82, 101 }, { 40, 85 } },                 -- Scholomance
+}
+
+-- the floor you're on: of the floors whose picture has you, the one the game's name for the place says, else the
+-- one your height is at, else the last one you were on (last), else the smallest
+local function floorOf(inst, floors, frames, last, x, y, z)
+  local here = {}
   if floors and floors.tiled and frames then
     -- (a map of tiles: the part round you, else the nearest one)
     local best, bd
@@ -1314,29 +1327,67 @@ function D.floorAt(x, y)
     return best
   end
   -- (in a wing with floors of its own: those of them)
-  local own = ownFloors(floors, D.inst and D.inst[2])
+  local own = ownFloors(floors, inst and inst[2])
   for i, fr in ipairs(frames or {}) do
     if fr and x >= fr[1] - 5 and x <= fr[3] + 5 and y >= fr[2] - 5 and y <= fr[4] + 5 and (not own or own[i]) then
       here[#here + 1] = i
     end
   end
   if #here <= 1 then return here[1] end
-  local named = namedFloors(D.inst[1], D.floors)
-  local pick
-  for _, i in ipairs(here) do
-    if named[i] and (not pick or i == D.floorIdx) then pick = i end
-  end
-  if pick then return pick end
-  for _, i in ipairs(here) do
-    if i == D.floorIdx then return i end
+  local named, some = namedFloors(inst[1], floors), {}
+  for _, i in ipairs(here) do if named[i] then some[#some + 1] = i end end
+  if #some == 1 then return some[1] end
+  if #some == 0 then some = here end
+  local bands = z and FLOOR_Z[inst[1]]
+  if bands then
+    local at = {}
+    for _, i in ipairs(some) do
+      local b = bands[i]
+      if b and z >= b[1] and z < b[2] then at[#at + 1] = i end
+    end
+    if #at == 1 then return at[1] end
+    if #at > 1 then some = at end
   end
   local best, area
-  for _, i in ipairs(here) do
+  for _, i in ipairs(some) do
+    if i == last then return i end
     local fr = frames[i]
     local a = (fr[3] - fr[1]) * (fr[4] - fr[2])
     if not area or a < area then best, area = i, a end
   end
   return best
+end
+
+-- ... on the map shown
+function D.floorAt(x, y, z)
+  local last = D.floorIdx
+  -- (followed: the floor you've been followed on, not one turned to by hand to look at - unless it's kept)
+  if trk.key and D.inside == trk.key and trk.floors == D.floors and trk.idx then last = trk.idx end
+  return floorOf(D.inst, D.floors, D.frames, last, x, y, z)
+end
+
+-- followed, the map closed too: the floor you're on kept track of, a few times a second
+function D.trackFloor(now)
+  local L = ns.Locate
+  if not (L and L.follow and L.running and D.following) then
+    trk.key, trk.idx = nil, nil
+    return
+  end
+  if now - trk.at < 0.25 then return end
+  trk.at = now
+  local x, y, z = L.get(now)
+  if not x then return end
+  if trk.key ~= D.following or not trk.inst then
+    local inst = D.here()
+    if not inst or inst[1] ~= D.following then return end
+    local floors = D.floorsFor(inst)
+    if trk.key ~= D.following or trk.floors ~= floors then trk.idx = nil end
+    trk.key, trk.inst, trk.floors = D.following, inst, floors
+    trk.frames = floors and floors.frames or ns.DungeonFrames and ns.DungeonFrames[inst[1]] or nil
+  end
+  if not (trk.floors and trk.frames) then return end
+  local idx = floorOf(trk.inst, trk.floors, trk.frames, trk.idx, x, y, z)
+  if idx then trk.idx, trk.seen = idx, now end
 end
 
 -- the dungeon's entrance's continent (0, 1)
@@ -1348,20 +1399,74 @@ local function continentOf(inst)
   end
 end
 
--- finding you started as the map opens inside (the setting), stopped as it closes (D.frame's OnHide)
-function D.startLocate()
-  if not ns.Locate then return end
-  local db = ns.db()
-  if not (D.inside and D.frames and db and db.dungeonLocate ~= false) then return ns.Locate.stop() end
-  -- (a map of tiles: its rooms' heights)
-  local floors, z0, z1 = D.floors or {}, nil, nil
-  if floors.tiled then
+-- what finding you in a dungeon needs: its key, its floors' boxes (its map's: the game's floors, the parts of
+-- a map of tiles - else its frames; none on the journal's map), its entrance's continent, its height (a map
+-- of tiles: its rooms') and how far from it you may be. nil: no finding you there
+function D.locateArgs(inst, floors)
+  if not inst then return end
+  floors = floors or D.floorsFor(inst)
+  local frames = floors and floors.frames or not (floors and floors.dj) and ns.DungeonFrames and ns.DungeonFrames[inst[1]] or nil
+  if not frames then return end
+  local z0, z1
+  if floors and floors.tiled then
     for i = floors.tiled, #floors do
       local a = floors[i].part
       if a[5] then z0, z1 = math.min(z0 or a[5], a[5]), math.max(z1 or a[6], a[6]) end
     end
   end
-  ns.Locate.start(D.inst[1], D.frames, continentOf(D.inst), z0 and (z0 + z1) / 2, z0 and (z1 - z0) / 2 + 40)
+  return inst[1], frames, continentOf(inst), z0 and (z0 + z1) / 2, z0 and (z1 - z0) / 2 + 40
+end
+
+-- finding you started as the map opens inside (the setting) - or, followed all the time (D.follow), going on
+-- already; stopped as it closes (D.stopLocate), unless you're followed
+function D.startLocate()
+  local L = ns.Locate
+  if not L then return end
+  local db = ns.db()
+  if not (D.inside and D.frames and db and db.dungeonLocate ~= false) then return D.stopLocate() end
+  L.watching = true
+  -- (followed already: found, or finding you, from before the map opened)
+  if L.running and L.key == D.inst[1] then return L.claim() end
+  local key, _, cont, zm, zs = D.locateArgs(D.inst, D.floors)
+  L.start(key, D.frames, cont, zm, zs)
+end
+
+-- the map closed (or on another dungeon, or finding you off): stopped - followed, it goes on
+function D.stopLocate()
+  local L = ns.Locate
+  if not L then return end
+  L.watching = false
+  if L.follow and D.following and L.running and L.key == D.following then return end
+  L.stop()
+end
+
+-- followed all the time inside (the setting): finding you started as you come into a dungeon or raid (a
+-- moment after the loading screen), the map closed too, kept on as it opens and closes, stopped as you leave
+function D.follow()
+  local L, db = ns.Locate, ns.db()
+  if not L then return end
+  local inst = db and db.dungeonLocate ~= false and db.dungeonFollow ~= false and D.here() or nil
+  local key, frames, cont, zm, zs
+  if inst then key, frames, cont, zm, zs = D.locateArgs(inst) end
+  L.follow = key ~= nil
+  D.keeper:SetShown(L.follow)
+  if key then
+    D.following = key
+    if not (L.running and L.key == key) then L.start(key, frames, cont, zm, zs) end
+    return
+  end
+  trk.key, trk.idx, trk.inst = nil, nil, nil
+  if not D.following then return end
+  D.following = nil
+  -- (the map open on the dungeon you're in, finding you as it does anyway: left to it)
+  local mapOn = L.watching and db and db.dungeonLocate ~= false and D.frame and D.frame:IsShown() and D.inside
+    and D.inside == D.instanceID() and L.key == D.inside
+  if not mapOn then L.stop() end
+  -- (out of it: where you were found in it not kept; a quest picked up in there navigated to now)
+  if not D.instanceID() then
+    if db then db.navLast = nil end
+    if ns.QuestList and ns.QuestList.navOut then ns.QuestList.navOut() end
+  end
 end
 
 local WHERE = {
@@ -1413,9 +1518,15 @@ function D.locate(now)
     if D.levelZ then D.level(nil) end
     return
   end
-  local idx = D.floorAt(x, y)
-  D.youIdx = idx
   local byHand = D.manualAt and now - D.manualAt < FOLLOW_AFTER
+  -- (a floor turned to by hand and kept a while: the one you're on, where nothing says otherwise)
+  if D.manualAt and not byHand then
+    D.manualAt = nil
+    if trk.key and D.inside == trk.key and trk.floors == D.floors then trk.idx = D.floorIdx end
+  end
+  local idx = D.floorAt(x, y, z)
+  D.youIdx = idx
+  if idx and trk.key and D.inside == trk.key and trk.floors == D.floors then trk.idx = idx end
   if idx and idx ~= D.floorIdx and not byHand then
     D.hereIdx = idx
     D.show(idx)
@@ -1511,7 +1622,11 @@ function D.report()
       type(p.moved) == "number" and ("%d yards gone"):format(math.floor(p.moved + 0.5)) or "how far you've gone not known",
       L.lastPlace(inst[1], GetTime()) and "" or " - on another floor, or in another place, now"))
   end
-  if not (L and L.running) then return say("finding you: off (it runs while the dungeon's map is open)") end
+  if not (L and L.running) then
+    return say(L and L.follow and "finding you: not started yet (followed: a moment after you come in)"
+      or "finding you: off (it runs while the dungeon's map is open - or all the time inside: the setting Follow you inside all the time)")
+  end
+  if L.follow then say("followed all the time inside" .. (L.watching and " (the map open)" or " (the map closed)")) end
   local i = L.info()
   if i.text then
     say("finding you " .. i.text)
@@ -1525,6 +1640,11 @@ function D.report()
       D.indoors == nil and "" or D.indoors and "; indoors: the rooms" or "; outdoors: the terrain"))
   end
 end
+
+local keeper = CreateFrame("Frame")
+keeper:SetScript("OnUpdate", function() D.trackFloor(GetTime()) end)
+keeper:Hide()
+D.keeper = keeper
 
 table.insert(ns.hooks.tick, function(now)
   if D.frame and D.frame:IsShown() then
@@ -1541,10 +1661,12 @@ table.insert(ns.hooks.login, function()
 end)
 
 table.insert(ns.hooks.setting, function(key)
-  if key ~= "dungeonLocate" or not (D.frame and D.frame:IsShown()) then return end
+  if key ~= "dungeonLocate" and key ~= "dungeonFollow" then return end
+  D.follow()
+  if not (D.frame and D.frame:IsShown()) then return end
   local db = ns.db()
   if db.dungeonLocate == false then
-    if ns.Locate then ns.Locate.stop() end
+    D.stopLocate()
   else
     D.startLocate()
   end
@@ -2294,7 +2416,7 @@ end
 
 function D.close()
   if not (D.frame and D.frame:IsShown()) then return end
-  if ns.Locate then ns.Locate.stop() end
+  D.stopLocate()
   lowerQuest()
   D.frame:Hide()
   GameTooltip:Hide()
@@ -2313,7 +2435,7 @@ table.insert(ns.hooks.show, function()
 end)
 
 table.insert(ns.hooks.hide, function()
-  if ns.Locate then ns.Locate.stop() end
+  D.stopLocate()
   if D.frame and D.frame:IsShown() then
     lowerQuest()
     D.frame:Hide()
@@ -2332,6 +2454,9 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, _, _, a5)
     D.kill(plain(a2), plain(a1))
   else
     D.track()
+    -- (into a dungeon, or out of one: followed, or not - a moment after the loading screen)
+    if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then C_Timer.After(1, D.follow) end
+    trk.inst = nil
     -- (in the dungeon, its map open: the floor you've come to)
     if D.frame and D.frame:IsShown() and D.inside and D.inside == D.instanceID()
       and not (ns.Locate and ns.Locate.state == "found") then
