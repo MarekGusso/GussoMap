@@ -256,7 +256,9 @@ def apply(m, v):
 # are: the game's own minimap, and its terrain's tiles, show something else there): a group of rooms there
 # is kept where it agrees with the terrain's tiles under it, or lies mostly where they show nothing (a way
 # on beyond them); the others are left out. Their tiles are needed whole (not only their first 32 bytes).
-CHECKED = {3052}         # The Barrow Deeps
+CHECKED = set()          # (The Barrow Deeps was one, before it was drawn)
+# Maps drawn for Gusso Map (GussoMap/RaidMaps.lua): none of tiles for them
+DRAWN = {2981, 3052}     # Hyjal Summit, The Barrow Deeps
 LIKE, DIFF, BEYOND = 0.55, 50, 0.3   # kept: correlated this well, differing this little (0..255); or
 #                                      this little of it over the terrain's something
 
@@ -347,6 +349,8 @@ def build(files, mmt_csv, map_csv, need=None):
         return sorted(m[0] for m in maps.values())
     wanted, out = set(), {}
     for mid, (wdt, name, raid) in sorted(maps.items()):
+        if mid in DRAWN:
+            continue
         b = read(files, wdt)
         if not b:
             continue

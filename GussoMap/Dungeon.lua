@@ -11,7 +11,8 @@
 -- Forever's own dungeons and bosses); else bosses from the game's tables and quests from Questie.
 -- Forever's own dungeons (Blackmaw Hold, the Drowned City, ...) have no map in the game: theirs is the
 -- journal's (its pictures, read from its own folder, never copied here; its bosses where it has them,
--- the way in, the ways between the floors), only with the journal installed.
+-- the way in, the ways between the floors), only with the journal installed. Its raids (Hyjal Summit, The
+-- Barrow Deeps): maps of their own, drawn for Gusso Map (RaidMaps.lua), their places named on them.
 -- Inside, where you are on it (Locate.lua: the game tells addons nothing of it there, so it's measured
 -- by the game's navigation to flight masters while the map is open): your arrow on the floor you're on,
 -- the map following you from floor to floor (turned by hand, it stays a while). The floor you're on is
@@ -322,8 +323,24 @@ end
 -- journal's, a picture each, { name, pic, r, b } (the list's .dj: the journal's map), and after them a
 -- map of the game's minimap tiles for each part of the dungeon, { name, part, tm } (DungeonTiles.lua;
 -- the list's .tiled: the first of them, .frames: where each floor lies). (nil: none)
-local djFloors, tiledOnly = {}, {}
+-- Before all of them: the ones drawn for Gusso Map (RaidMaps.lua: Forever's raids), { name, pic, r, b, names,
+-- title, subs, aka } (the list's .own: the raid's entry there, .frames: where each floor lies)
+local djFloors, tiledOnly, drawn = {}, {}, {}
+local PIC_B = 1365 / 2048             -- how far down its texture a floor drawn for us goes
 function D.floorsFor(inst)
+  local rm = ns.RaidMaps and ns.RaidMaps[inst[1]]
+  if rm then
+    local floors = drawn[rm]
+    if not floors then
+      floors = { own = rm, frames = { find = rm.find } }
+      for i, f in ipairs(rm.floors) do
+        floors[i] = { name = f[1], pic = ns.MEDIA .. "Raids\\" .. f[2], r = 1, b = PIC_B, names = f.names, title = f.title, subs = f.subs, aka = f.aka }
+        floors.frames[i] = { f[3], f[4], f[5], f[6] }
+      end
+      drawn[rm] = floors
+    end
+    return floors
+  end
   local own = ns.MapDungeonMaps and ns.MapDungeonMaps[inst[1]]
   if own and #own > 0 then return own end
   local m = DJ.map(inst)
@@ -503,7 +520,12 @@ local function namesOf(key, floors)
     idx[name][i] = true
   end
   for i, fl in ipairs(floors or {}) do
-    add(fl.name, i)
+    -- (a floor drawn for us: the names only it has - its own may be a place's on another floor too)
+    if fl.subs then
+      for _, n in ipairs(fl.subs) do add(n, i) end
+    elseif not floors.own then
+      add(fl.name, i)
+    end
     local fr = frames and frames[i]
     for _, n in ipairs(fr and fr.names or {}) do add(n, i) end
   end
@@ -581,7 +603,7 @@ function D.namedFloor(floors, key)
   names[#names + 1] = plain(call(GetMinimapZoneText))
   for _, n in ipairs(names) do
     for i, fl in ipairs(floors) do
-      if same(fl.name, n) then return i end
+      if not floors.own and same(fl.name, n) then return i end
     end
   end
   if key and not floors.dj then
@@ -593,7 +615,7 @@ function D.namedFloor(floors, key)
     if only then return only end
   end
   -- (the journal's floors aren't the game's: by name only)
-  if order and not floors.dj and type(members) == "table" and #members == #floors then return order end
+  if order and not floors.dj and not floors.own and type(members) == "table" and #members == #floors then return order end
 end
 
 -- the dungeon you're in: its entry (the wing, where it has wings), the floor you're on, its ID
@@ -1007,12 +1029,64 @@ local function nextBoss()
   end
 end
 
+-- the places' names on a floor drawn for us, and its title, in the paper's empty corner: written by the game (sharp
+-- at any size), grown a little as the map's zoomed. The title in the font of the game's own old maps
+D.names = {}
+local function fontOf(names, else_)
+  for _, n in ipairs(names) do
+    local f = rawget(_G, n)
+    local path = type(f) == "table" and type(f.GetFont) == "function" and call(f.GetFont, f) or nil
+    if type(path) == "string" and path ~= "" then return path end
+  end
+  return else_
+end
+function D.drawNames(fl, w, h)
+  local n, pool = 0, D.names
+  local function text(font, size, flags)
+    n = n + 1
+    local t = pool[n]
+    if not t then
+      t = D.art:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+      pool[n] = t
+    end
+    t:SetFont(font, size, flags)
+    t:ClearAllPoints()
+    return t
+  end
+  local fr = fl and fl.names and D.frames and D.frames[D.floorIdx]
+  if fr then
+    local size = clamp(12.5 * (w / PIC_W) ^ 0.6, 9, 20)
+    D.nameFont = D.nameFont or fontOf({ "GameFontNormal" }, "Fonts\\FRIZQT__.TTF")
+    D.titleFont = D.titleFont or fontOf({ "QuestTitleFont", "QuestFont_Huge" }, "Fonts\\MORPHEUS.TTF")
+    if fl.title then
+      local t = text(D.titleFont, size * 2.3, "")
+      t:SetText(fl.title[1])
+      t:SetTextColor(0.19, 0.105, 0.04, 0.92)
+      t:SetShadowColor(0.92, 0.78, 0.55, 0.3)
+      t:SetShadowOffset(1, -1)
+      t:SetPoint("CENTER", D.art, "TOPLEFT", fl.title[2] * w, -fl.title[3] * h)
+      t:Show()
+    end
+    for _, a in ipairs(fl.names) do
+      local u, v = D.toPicture(fr, a[2], a[3])
+      local t = text(D.nameFont, size * (a[4] or 1), "OUTLINE")
+      t:SetText(a[1])
+      t:SetTextColor(1, 0.91, 0.72, 1)
+      t:SetShadowColor(0, 0, 0, 0.8)
+      t:SetShadowOffset(1, -1)
+      t:SetPoint("CENTER", D.art, "TOPLEFT", u * w, -v * h)
+      t:Show()
+    end
+  end
+  for i = n + 1, #pool do pool[i]:Hide() end
+end
+
 -- the floor's picture, fitted to the area; its bosses on it
 function D.layout()
   local floors = D.floors
   local fl = floors and floors[D.floorIdx]
   local aw, ah = D.area:GetWidth() or 0, D.area:GetHeight() or 0
-  D.credit:SetShown(fl ~= nil and fl.pic ~= nil)
+  D.credit:SetShown(fl ~= nil and fl.pic ~= nil and not floors.own)
   if not fl or aw < 50 or ah < 50 then
     D.art:Hide()
     D.none:SetText("The game has no map of this dungeon" .. (DJ.get() and ""
@@ -1020,6 +1094,7 @@ function D.layout()
     D.none:SetShown(not fl)
     for _, p in ipairs(D.pins) do p:Hide() end
     for _, b in ipairs(D.spots) do b:Hide() end
+    D.drawNames(nil)
     return
   end
   D.none:Hide()
@@ -1054,6 +1129,7 @@ function D.layout()
     end
   end
   art:Show()
+  D.drawNames(fl, w, h)
   -- the bosses on this floor: killed ones checked and dim, the next one lit
   local n, nb = 0, nextBoss()
   for _, boss in ipairs(D.bosses) do
@@ -1315,6 +1391,8 @@ local FLOOR_Z = {
 -- one your height is at, else the last one you were on (last), else the smallest
 local function floorOf(inst, floors, frames, last, x, y, z)
   local here = {}
+  -- (drawn for us: where each floor is known to a yard - RaidMaps.lua)
+  if floors and floors.own then return floors.own.at(x, y, z, last) end
   if floors and floors.tiled and frames then
     -- (a map of tiles: the part round you, else the nearest one)
     local best, bd
@@ -1400,14 +1478,16 @@ local function continentOf(inst)
 end
 
 -- what finding you in a dungeon needs: its key, its floors' boxes (its map's: the game's floors, the parts of
--- a map of tiles - else its frames; none on the journal's map), its entrance's continent, its height (a map
--- of tiles: its rooms') and how far from it you may be. nil: no finding you there
+-- a map of tiles - else its frames; none on the journal's map; .find: where in the world it is, part by part, where
+-- that's known better - RaidMaps.lua), its entrance's continent, its height (a map of tiles: its rooms') and how far
+-- from it you may be. nil: no finding you there
 function D.locateArgs(inst, floors)
   if not inst then return end
   floors = floors or D.floorsFor(inst)
   local frames = floors and floors.frames or not (floors and floors.dj) and ns.DungeonFrames and ns.DungeonFrames[inst[1]] or nil
   if not frames then return end
   local z0, z1
+  if floors and floors.own then z0, z1 = floors.own.z[1], floors.own.z[2] end
   if floors and floors.tiled then
     for i = floors.tiled, #floors do
       local a = floors[i].part
@@ -1609,7 +1689,7 @@ function D.report()
   local inst, idx, id = D.here()
   if not id then return say("not in a dungeon or raid") end
   local floors = inst and D.floorsFor(inst)
-  local kind = not floors and "no map" or floors.tiled and ("the game's minimap tiles, " .. (#floors - floors.tiled + 1) .. " part(s)")
+  local kind = not floors and "no map" or floors.own and "Gusso Map's own map" or floors.tiled and ("the game's minimap tiles, " .. (#floors - floors.tiled + 1) .. " part(s)")
     or floors.dj and "the journal's map" or "the game's map"
   say(("%s (%d): %s, %d floor(s); the floor by its names: %s"):format(inst and inst[2] or "?", id, kind, floors and #floors or 0,
     tostring(idx)))
@@ -2073,6 +2153,18 @@ end
 -- the same box, the wing's own (Upper Blackrock Spire's: its top)
 function D.onFloors(wx, wy, wz, want)
   local frames = D.frames
+  -- (floors drawn for us: which one a place is on is known)
+  local rm = frames and D.floors and D.floors.own
+  if rm then
+    local j = nil
+    for i, fl in ipairs(want and D.floors or {}) do if fl.name == want then j = i end end
+    if not want then j = rm.at(wx, wy, wz) end
+    local b = j and frames[j]
+    if not b then return end
+    local u, v = D.toPicture(b, wx, wy)
+    if u < -0.03 or u > 1.03 or v < -0.03 or v > 1.03 then return end
+    return { j, clamp(u, 0, 1), clamp(v, 0, 1) }
+  end
   local wing = D.inst and D.inst[2]
   local function own(j) return j and wing and D.floors[j].wing == wing end
   local best, bd, area
@@ -2128,10 +2220,26 @@ function D.borrow(m, key)
       if k == 1 then same[i] = j end
     end
   end
+  -- (floors drawn for us: its floor of the same name - its reckoning of that picture, over that floor's box)
+  local ownFor = {}
+  for i, fd in ipairs(floors.own and m.floors or {}) do
+    local label = type(fd) == "table" and type(fd.label) == "string" and plainName(fd.label)
+    for j, fl in ipairs(label and floors or {}) do
+      local is = plainName(fl.name) == label
+      for _, a in ipairs(fl.aka or {}) do is = is or plainName(a) == label end
+      if is then ownFor[i] = j end
+    end
+  end
   local placed, box, zmid = D.placed()
   -- (a point of its floor i: where on ours - { floor, x, y }; nil: nowhere)
   local function place(i, x, y)
     if same[i] then return { same[i], x, y } end
+    if floors.own then
+      local j = ownFor[i]
+      if not (j and type(key) == "string") then return end
+      local wx, wy = DJ.toWorld(key .. "|" .. i, x, y, D.frames[j], nil)
+      return wx and D.onFloors(wx, wy, nil, floors[j].name) or nil
+    end
     if #placed == 0 then return end
     local fd = m.floors[i]
     local k = type(fd) == "table" and tonumber(fd.uiMapID) or (type(key) == "string" and (key .. "|" .. i))
@@ -2152,7 +2260,7 @@ function D.borrow(m, key)
   end
   local where = DJ.where(m)
   for _, boss in ipairs(D.bosses) do
-    if boss.name and not (boss.at and floors[boss.at[1]] and not floors.dj) then
+    if boss.name and not (boss.at and floors[boss.at[1]] and not floors.dj) and not D.placeOf(boss) then
       local p = where[boss.name]
       for _, a in ipairs(type(boss.aliases) == "table" and boss.aliases or {}) do p = p or where[a] end
       if not p then
@@ -2175,33 +2283,38 @@ end
 -- ours placed in the world, in place of anything else there
 local BOSS_PLACES = {
   -- The Barrow Deeps: the five open from the start, where a raid guide's maps of each fight have them
-  -- (Skook's, Dec 2026: its map is the game's own minimap tiles of the raid, lined up with ours to a yard
-  -- or two; a boss where the fight starts, to some 10 yards). The three behind the prison door: not
-  -- known yet
+  -- (Skook's, Dec 2026: its map is the game's own minimap tiles of the raid, lined up with the raid to a yard
+  -- or two; a boss where the fight starts, to some 10 yards). The four behind the prison door: the room each is
+  -- fought in, by the guides (Dec 2026), its middle
   [3052] = {
     ["Chillhowl"] = { 838.4, 265 },
     ["Amethrax"] = { 776.2, -44.1 },
     ["Elder Tangleclaw"] = { 408, -28.3 },
     ["Khalith the Dreadspinner"] = { 1229.9, 285.3 },
     ["Well of Sorrow"] = { 998.1, 583.2 },
+    ["Del'lynar Songwood"] = { 982, -100, floor = "Vor'danaar Prison" },       -- the Enfeeblement Chamber
+    ["Ravus and Darlissa"] = { 574.5, -113.5, floor = "Vor'danaar Prison" },   -- the Prison of Desire
+    ["Sonya Darkhallow"] = { 1043, -446.5, floor = "Vor'danaar Prison" },      -- the Seat of the Raven
+    ["Umbrinoth"] = { 1333, -446.5, floor = "Vor'danaar Prison" },             -- the Vault of Chains, past her
   },
-  -- Hyjal Summit: where the raids' own minimaps had them, in kills streamed on its first nights (the
-  -- game's minimap shows the same tiles as ours: lined up by what's on them, to some 20 yards). The Wild
-  -- King: in the Rootspire with the other two last ones (no minimap of his fight), its middle
+  -- Hyjal Summit: where the raids' own minimaps had them, in kills streamed on its first nights (the game's
+  -- minimap lined up with the raid by what's on it, to some 20 yards); the last three by the guides (Dec 2026), on
+  -- the raid's own floors: the Council on the round platform with the star, Nythus at its broken far end, the Wild
+  -- King in the middle of his platform of roots
   [2981] = {
-    ["Bandalar"] = { -5046, 4867 },                -- the Rootspire's platform
-    ["Old Gloomlurker"] = { -4703, 4662 },         -- the Undergrove: the lake by the pit
-    ["Gharalis the Abyssal"] = { -4908, 4409 },    -- under it
-    ["Kathris the Haunted"] = { -5365, 3702 },
+    ["Bandalar"] = { -5050, 4870 },                -- the Rootspire's platform
+    ["Old Gloomlurker"] = { -4703, 4662 },         -- the lake by the pit
+    ["Gharalis the Abyssal"] = { -4908, 4409, floor = "The Undergrove" },
+    ["Kathris the Haunted"] = { -5365, 3702, floor = "The Undergrove" },
     ["Ancient of Decay"] = { -5046, 4530 },        -- the Verdant Labyrinth
     ["Time-Lost Battalion"] = { -5057, 4181 },
     ["Sylvestris Dusksong"] = { -5033, 3871 },
     ["Anara Chillwind"] = { -5316, 5003 },         -- the Southern Peaks
     ["Elder Minderel"] = { -5618, 5138 },
     ["Tracker Stillwind"] = { -5552, 5327 },
-    ["Council of Thorns"] = { -5048, 4976 },       -- the Rootspire, beneath the platform
-    ["Nythus the Dreambound"] = { -5056, 5011 },
-    ["The Wild King"] = { -5066, 5036 },
+    ["Council of Thorns"] = { -5049, 5029, floor = "Emerald Antechamber" },
+    ["Nythus the Dreambound"] = { -5049, 5064, floor = "Emerald Antechamber" },
+    ["The Wild King"] = { -4792.6, 14273.7, floor = "Dreambound Pinnacle" },
   },
   -- the old ones: where the classic servers' worlds have them (their spawns; a boss called up: where its
   -- summons puts it), each seen on the game's map of it. A boss at one of some places: those ({ {x, y},
@@ -2263,7 +2376,7 @@ local WAYS_IN = {
     { "Mount Hyjal", 1206.6, 777.4, "top" },
     { "Blackmaw Hold", 179.2, 164.8, "bottom" },
   },
-  [2981] = { { "Entrance", -5040, 4925, "left" } },   -- Hyjal Summit: the Rootspire's west side, by the guides
+  [2981] = { { "Entrance", -5047, 5133, "left" } },   -- Hyjal Summit: the west end of the way to the Rootspire
   -- the old raids: the way out the game has at their way in (its area triggers), as their maps draw them
   [249] = { { "Entrance", 29.2, -22.2, "bottom" } },  -- Onyxia's Lair
   [409] = { { "Entrance", 1115.2, -463, "right" } },  -- Molten Core
@@ -2285,6 +2398,27 @@ function D.waysIn(id)
         tip = w[1] == "Entrance" and "The way in" or ("The way in from " .. w[1]), floor = at[1], x = at[2], y = at[3] }
     end
   end
+end
+
+-- the ways between the floors drawn for us (a click: that floor)
+function D.links()
+  local floors = D.floors
+  for _, l in ipairs(floors and floors.own and floors.own.links or {}) do
+    local fr, to = D.frames and D.frames[l[1]], floors[l[4]]
+    if fr and to then
+      local u, v = D.toPicture(fr, l[2], l[3])
+      D.spotList[#D.spotList + 1] = { kind = "to", to = l[4], label = "> " .. to.name, side = l[5], tip = "To: " .. to.name, floor = l[1], x = u, y = v }
+    end
+  end
+end
+
+-- a boss's place of ours in the world, if it has one: { x, y, z }, or some
+function D.placeOf(boss)
+  local ours = D.floors and D.floors.own and D.inst and BOSS_PLACES[D.inst[1]]
+  if not ours then return end
+  local p = ours[boss.name]
+  for _, a in ipairs(type(boss.aliases) == "table" and boss.aliases or {}) do p = p or ours[a] end
+  return p
 end
 
 function D.places(id)
@@ -2378,6 +2512,7 @@ function D.open(inst, opts)
   for _, mk in ipairs(DJ.maps(inst)) do D.borrow(mk[1], mk[2]) end
   D.places(inst[1])
   D.waysIn(inst[1])
+  D.links()
   D.expanded = {}
   -- the floor: the one asked for, the one you're on, a wing's own, the way in's (the journal's), else
   -- the first

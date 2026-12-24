@@ -27,8 +27,8 @@
 -- button is held as you run): so two flight masters' markers a moment apart say where you are as you go too.
 -- What it reads and finds can go to a log (the saved variables, the last few minutes': /gmap navlog), to
 -- be looked at when it doesn't find you; /gmap navtest logs it outdoors, where where you are is known.
---   Sight.start(key, frames, continent, zmid, zspan) -> started;  Sight.stop();  Sight.get(now) -> x, y, z,
---   facing | nil;  Sight.info() -> { ... text };  Sight.doubt() -> yards;  Sight.test() (on / off);
+--   Sight.start(key, frames, continent, zmid, zspan) -> started (frames.find: where in the world the dungeon is,
+--   part by part, its parts far from one another);  Sight.stop();  Sight.get(now) -> x, y, z, facing | nil;  Sight.info() -> { ... text };  Sight.doubt() -> yards;  Sight.test() (on / off);
 --   Sight.claim() (the map opened: on again at once, stopped for something else)
 -- The state's Locate's (ns.Locate): running, key, state ("finding", "found", "paused", "none"), mode "sight"
 
@@ -75,6 +75,7 @@ local JUMP = 10          -- screen units (768 high): a marker that moves this mu
 local WINDOW = 2.5       -- seconds of markers a first fix is found from (the camera still meanwhile)
 local JUMP_SURE = 12     -- yards: a fit this much further off than you may be is believed the second time in a row
 local FIT = 3            -- a first fix fitting worse than this (sigmas, on the whole) isn't one
+local FIT_MOST = 16      -- flight masters' markers in a fit at most (the last ones read): more say little more
 local EDGE = 30          -- screen units: a marker this near the screen's edge is pinned to it
 local NEAR = 120         -- yards: no flight master nearer than this to the dungeon's floors
 local FAR = 14000        -- ... nor further than this from its middle
@@ -82,6 +83,8 @@ local SLIDE = 0.2        -- going, not quite the way nor as fast as said (walls 
                          -- speed's square a second, on where you may be
 local SHIFT = 12         -- (squared sigmas) a marker this far off, the camera thought still: it had turned a step
 local HEIGHT = 400       -- yards your height may be from the flight masters', where the dungeon's isn't known
+local STAND = 14         -- ... from the ground's, where that's known (RaidMaps.lua): a cell's ground isn't flat, there's
+                         -- a roof or a bridge over it
 local KEEP, RUN = 120, 7 -- seconds a place found is kept for the next opening; yards a second you may run
 local SNAP = 25          -- yards: a jump this big is shown at once, a smaller one eased into
 local EASE, EASE_TURN = 0.12, 0.1
@@ -103,7 +106,7 @@ local BACKS = { ["1835"] = 582.09 }
 local TAXI = Enum and Enum.SuperTrackingMapPinType and Enum.SuperTrackingMapPinType.TaxiNode or 2
 
 local K = { f = { s = {}, P = {}, at = 0 }, cands = {}, around = {}, mine = {}, recent = {}, backs = {}, lags = {}, status = {},
-  contMiss = {} }
+  contMiss = {}, nameIn = {} }
 local scr = { at = -10 }   -- (the screen: below)
 local driver = CreateFrame("Frame")
 driver:Hide()
@@ -503,24 +506,51 @@ local function normal(q, list, prior)
   return cost
 end
 
+-- a search is some dozens of fits, a fit some dozens of steps: so many of them a frame, the rest of the search in the
+-- frames after (K.work: a coroutine; what's found carried on by what you did meanwhile)
+local SHARE = 50
+local steps = 0
+local function breathe()
+  steps = steps + 1
+  if steps >= SHARE and K.work and K.work.on then coroutine.yield() end
+end
+local function goOn()
+  local w = K.work
+  if not w then return end
+  steps, w.on = 0, true
+  local ok, err = coroutine.resume(w.co, w.at)
+  w.on = false
+  if K.work == w and (not ok or coroutine.status(w.co) == "dead") then K.work = nil end
+  if not ok then error(err, 0) end
+end
+local function begin(fn, now)
+  K.work = { co = coroutine.create(fn), at = now }
+  goOn()
+end
+
 local function fitFrom(start, list, prior)
   local q = { start[1], start[2], start[3], start[4], start[5] }
   local cost = normal(q, list, prior)
   if cost == math.huge then return end
   local A, b = {}, {}
-  local lambda = 1e-3
+  local lambda, dull = 1e-3, 0
   for _ = 1, 40 do
     for k = 1, 25 do A[k] = A5[k] end
     for k = 1, 5 do b[k] = b5[k] end
+    breathe()   -- (nothing shared - A5, b5 - kept over it)
     for i = 1, 5 do A[(i - 1) * 6 + 1] = A5[(i - 1) * 6 + 1] * (1 + lambda) + 1e-9 end
     local dq = solve5(A, b)
     if not dq then return end
     local q2 = { q[1] + dq[1], q[2] + dq[2], q[3] + dq[3], wrap(q[4] + dq[4]), q[5] + dq[5] }
     local c2 = normal(q2, list, prior)
     if c2 < cost then
+      -- (hardly better, time and again: near enough)
+      dull = cost - c2 < 0.01 and dull + 1 or 0
       q, cost, lambda = q2, c2, max(lambda / 10, 1e-9)
-      if abs(dq[1]) + abs(dq[2]) + abs(dq[3]) < 0.005 and abs(dq[4]) + abs(dq[5]) < 1e-7 then break end
+      if dull >= 3 or abs(dq[1]) + abs(dq[2]) + abs(dq[3]) < 0.005 and abs(dq[4]) + abs(dq[5]) < 1e-7 then break end
     else
+      -- (no better, by nothing: there already)
+      if c2 - cost < 1e-6 * (1 + cost) then break end
       normal(q, list, prior)
       lambda = lambda * 10
       if lambda > 1e9 then break end
@@ -553,6 +583,86 @@ local function filterFrom(q, cov, now, vx, vy, vv)
   return f
 end
 
+-- the dungeon's parts (K.areas: { x0, y0, x1, y1, z, zs }: its box; or where it lies far apart, a box and a height
+-- for each part, the ground's in it where known - RaidMaps.lua): is a place in one of them, give or take `room` yards
+local function within(x, y, room)
+  for _, a in ipairs(K.areas) do
+    if x > a[1] - room and x < a[3] + room and y > a[2] - room and y < a[4] + room then return true end
+  end
+  return false
+end
+-- how high the ground is at x, y in part a; nil: nothing to stand on there, nor next to it. (Not known in that part:
+-- the height given for it)
+local function cellOf(g, r, c)
+  if r < 0 or c < 0 or c >= g[4] then return end
+  local b = g[7]:byte(r * g[4] + c + 1)
+  if b and b ~= 32 then return g[5] + (b - (b > 92 and 36 or 35)) * g[6] end
+end
+local function groundAt(a, x, y)
+  local g = a.ground
+  if not g then return a[5] end
+  local r, c = floor((g[1] - x) / g[3]), floor((g[2] - y) / g[3])
+  local z = cellOf(g, r, c)
+  if z then return z end
+  local sum, n = 0, 0
+  for i = -1, 1 do
+    for j = -1, 1 do
+      z = cellOf(g, r + i, c + j)
+      if z then sum, n = sum + z, n + 1 end
+    end
+  end
+  return n > 0 and sum / n or nil
+end
+-- the part a place is in, or nearest to (z: its height, where known)
+local function areaOf(x, y, z)
+  local best, bd = K.areas[1], nil
+  for _, a in ipairs(#K.areas > 1 and K.areas or {}) do
+    local dx, dy = max(a[1] - x, 0, x - a[3]), max(a[2] - y, 0, y - a[4])
+    local dz = z and z - (groundAt(a, x, y) or a[5]) or 0
+    local d = dx * dx + dy * dy + dz * dz
+    if not bd or d < bd then best, bd = a, d end
+  end
+  return best
+end
+-- (in a part far from the flight masters, all of them one way from it: where you are can't be told as surely; on ground
+-- that's known, it's mostly surer than it's thought)
+local function farther(q)
+  local m = K.mid2
+  return m and (q[1] - m[1]) ^ 2 + (q[2] - m[2]) ^ 2 < 1500 * 1500 and 2 or K.areas[1].ground and 1.4 or 1
+end
+-- the parts to look in: those that have the game's name for the place (a while: it may be wrong; always: whenever);
+-- else all
+local function partsNow(now, always)
+  if #K.areas > 1 and (always or now - (K.findingAt or now) < 8) then
+    local name, some = plain(call(GetSubZoneText)), {}
+    for _, a in ipairs(type(name) == "string" and name ~= "" and K.areas or {}) do
+      local has = false
+      for _, n in ipairs(a.subs or {}) do has = has or n == name end
+      if has then some[#some + 1] = a end
+    end
+    -- (and those you've been found in by that name)
+    for a in pairs(#some > 0 and K.nameIn[name] or {}) do some[#some + 1] = a end
+    if #some > 0 then return some end
+  end
+  return K.areas
+end
+-- does the game's name for the place say you're in another part than q is in
+local function namedOff(q, now)
+  local parts = partsNow(now, true)
+  if parts == K.areas then return false end
+  local here = areaOf(q[1], q[2], q[3])
+  for _, a in ipairs(parts) do if a == here then return false end end
+  return true
+end
+-- (found, looked for all over: where the name still says otherwise, it's this part's name too)
+local function heedName(q, now)
+  if #K.areas > 1 and namedOff(q, now) then
+    local name = plain(call(GetSubZoneText))
+    K.nameIn[name] = K.nameIn[name] or {}
+    K.nameIn[name][areaOf(q[1], q[2], q[3])] = true
+  end
+end
+
 -- the markers to fix from: the last of each flight master's, seen (or pinned, the clamp known) since the
 -- camera last turned (and not too long ago, if you've moved)
 local function fixList(now, own)
@@ -566,6 +676,7 @@ local function fixList(now, own)
       by[r.t] = true
       list[#list + 1] = r
       if not r.cl then seen = seen + 1 end
+      if #list >= FIT_MOST then break end
     end
   end
   return list, seen
@@ -579,6 +690,19 @@ local function goFrom(q, cov, now)
     vx, vy = c * K.vel[1] - sn * K.vel[2], sn * K.vel[1] + c * K.vel[2]
   end
   return filterFrom(q, cov, now, vx, vy, (K.vel or not K.moving) and 2 or 25)
+end
+
+-- a filter going from a fix from the markers up to a moment ago (was: then): as far on as you've gone since; the camera
+-- turned since, its way taken again from the next marker
+local function stamp(now) return { at = now, turn = K.turnAt or 0, oa = K.oa, os = K.os } end
+local function carried(q, cov, was, now)
+  local c, sn, a, b = cos(q[4]), sin(q[4]), K.oa - was.oa, K.os - was.os
+  local f = goFrom({ q[1] + c * a - sn * b, q[2] + sn * a + c * b, q[3], q[4], q[5] }, cov, now)
+  if (K.turnAt or 0) ~= was.turn then
+    local P, by = f.P, a * a + b * b + (now - was.at) ^ 2
+    P[I(1, 1)], P[I(2, 2)], P[I(6, 6)], P[I(8, 8)] = P[I(1, 1)] + by, P[I(2, 2)] + by, P[I(6, 6)] + 1, P[I(8, 8)] + 0.1
+  end
+  return f
 end
 
 -- a marker read as you went: from where you were then
@@ -612,6 +736,107 @@ local function fitWell(start, list, prior, rows_)
   return q2, cost2, cov2, rows_ - part, rest
 end
 
+-- where to try from: the middle of each part of the dungeon, round the middle of the big ones, (more:) other places
+local function startsFrom(more, parts)
+  local starts = {}
+  for _, p in ipairs(more or {}) do starts[#starts + 1] = p end
+  for _, a in ipairs(parts) do
+    local ax, ay, sx, sy = (a[1] + a[3]) / 2, (a[2] + a[4]) / 2, (a[3] - a[1]) / 4, (a[4] - a[2]) / 4
+    starts[#starts + 1] = { ax, ay, a[5], area = a }
+    -- (of several parts: round the middle of the big ones, from two sides)
+    local round = #K.areas == 1 and { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } or min(sx, sy) > 100 and { { -1, 1 }, { 1, -1 } } or {}
+    for _, c in ipairs(round) do starts[#starts + 1] = { ax + c[1] * sx, ay + c[2] * sy, a[5], area = a } end
+  end
+  return starts
+end
+
+-- the ground known in part a: you on it - its height where the fit (q) has you, fitted again from there, till it stays
+-- (x, y, xs: near that place too). nil: nothing to stand on there
+local function settled(a, q, list, rows_, x, y, xs)
+  local cost, cov, n
+  for k = 1, 5 do
+    local gz = groundAt(a, max(a[1], min(a[3], q[1])), max(a[2], min(a[4], q[2])))
+    if not gz and k > 2 then return end
+    local x0, y0 = q[1], q[2]
+    q, cost, cov, n = fitWell(q, list, { z = gz or a[5], zs = gz and STAND or a[6], x = x, y = y, xs = xs }, rows_)
+    if not q then return end
+    if gz and abs(q[1] - x0) + abs(q[2] - y0) < 3 then break end
+  end
+  if groundAt(a, q[1], q[2]) then return q, cost, cov, n end
+end
+
+-- the markers (list: rows_ rows, first: one seen) fitted from each of the starts: into so = { best, second (elsewhere) }
+local function tryFrom(p, list, rows_, first, so)
+  local prior = K.prior
+  local pr = #K.areas > 1 and p.area and { z = p.area[5], zs = p.area[6] } or prior
+  -- (a small part: about its middle)
+  local wide = pr ~= prior and max(p.area[3] - p.area[1], p.area[4] - p.area[2])
+  if wide and wide < 200 then pr.x, pr.y, pr.xs = (p.area[1] + p.area[3]) / 2, (p.area[2] + p.area[4]) / 2, wide / 2 end
+  local z, psi, phi = p[3] or pr.z, p[4], p[5]
+  if not psi then psi, phi = aim(p[1], p[2], z, first) end
+  local q, cost, cov, n = fitWell({ p[1], p[2], z, psi, phi }, list, pr, rows_)
+  local a = p.area
+  if q and a and #K.areas > 1 then
+    if q[1] < a[1] - 60 or q[1] > a[3] + 60 or q[2] < a[2] - 60 or q[2] > a[4] + 60 then return end
+    if a.ground then
+      q, cost, cov, n = settled(a, q, list, rows_)
+      if not q then return end
+    end
+  end
+  if not (q and within(q[1], q[2], 60) and cov[1] > 0 and cov[2] > 0) then return end
+  local c = { q = q, cost = cost, cov = cov, n = n, part = a }
+  local function into(o)
+    local best = o.best
+    local far = best and (best.q[1] - q[1]) ^ 2 + (best.q[2] - q[2]) ^ 2 > 400
+    if not best or cost < best.cost then
+      if far then o.second = best end
+      o.best = c
+    elseif far and (not o.second or cost < o.second.cost) then
+      o.second = c
+    end
+  end
+  into(so)
+  -- (each part's own: which of two that fit as well is told by the part)
+  if a and #K.areas > 1 then
+    so.by = so.by or {}
+    so.by[a] = so.by[a] or {}
+    into(so.by[a])
+  end
+end
+-- one found on the ground from markers all off the screen: another place on it, higher up or lower down, that they
+-- fit as well (they say more of where you are the surer your height is)? Looked for from there
+local function another(c, list, rows_)
+  local a, q = c.part, c.q
+  if not (a and a.ground) then return false end
+  for _, dz in ipairs({ -45, 45, -95, 95 }) do
+    local q2 = fitWell({ q[1], q[2], q[3] + dz, q[4], q[5] }, list, { z = q[3] + dz, zs = 5 }, rows_)
+    if q2 and q2[1] > a[1] - 30 and q2[1] < a[3] + 30 and q2[2] > a[2] - 30 and q2[2] < a[4] + 30 then
+      local q3, cost = settled(a, q2, list, rows_)
+      if q3 and cost < c.cost * 2 + 12 and (q3[1] - q[1]) ^ 2 + (q3[2] - q[2]) ^ 2 > 400 then return true end
+    end
+  end
+  return false
+end
+-- is the best of a search the only one that fits you (nothing elsewhere fits nearly as well)
+local function lone(o) return not o.second or o.second.cost > o.best.cost * 2 + 12 end
+-- two parts of the dungeon that fit as well (one over the other, the markers all off the screen: they say little of
+-- your height), a moment on end: the part you were in last, else the one you're mostly in. nil: not told
+local function tieBreak(so, now)
+  if not (so.by and so.best and so.second) or lone(so) then K.tie = nil return end
+  K.tie = K.tie and now - K.tie[2] < 1.5 and { K.tie[1], now } or { now, now }
+  if now - K.tie[1] < 1 then return end
+  local function good(a)
+    local o = a and so.by[a]
+    return o and o.best and o.best.cost <= so.best.cost * 2 + 12 and lone(o) and o.best or nil
+  end
+  local c = good(K.lastPart)
+  for _, a in ipairs(c and {} or K.areas) do
+    c = good(a)
+    if c then break end
+  end
+  return c
+end
+
 -- tried from the dungeon's middle, its corners' and where you were last: the best fit, if it's a good one,
 -- the only one, and in the dungeon - or the one near where you were last, where nothing else fits clearly
 -- better. Sets the filter going from it
@@ -624,10 +849,9 @@ local function fix(now)
     if r.kind == "bottom" and not back then back = r end
     list[i] = asWent(r)
   end
-  K.judges = false
   first = first or back
-  local hints = K.hint and { K.hint } or K.doors
-  if rows_ < (hints and 5 or 7) or not first then return end
+  local hints, was = K.hint and { K.hint } or K.doors, stamp(now)
+  if rows_ < (hints and 5 or 7) or not first then K.judges = false return end
   -- (spread enough round you, as seen from the dungeon's middle)
   local m = K.mid
   local lo, hi = math.huge, -math.huge
@@ -636,49 +860,52 @@ local function fix(now)
     local w = wrap(atan2(r.t.y - m[2], r.t.x - m[1]) - w0)
     lo, hi = min(lo, w), max(hi, w)
   end
-  if hi - lo < 0.05 then return end
-  local bx, prior = K.box, K.prior
-  local function inside(q) return q[1] > bx[1] - 60 and q[1] < bx[3] + 60 and q[2] > bx[2] - 60 and q[2] < bx[4] + 60 end
+  if hi - lo < 0.05 then K.judges = false return end
+  local prior = K.prior
+  local function inside(q) return within(q[1], q[2], 60) end
   local best, second, near
   if rows_ >= 7 then
-    local starts = { { m[1], m[2] } }
-    local sx, sy = (bx[3] - bx[1]) / 4, (bx[4] - bx[2]) / 4
-    for _, c in ipairs({ { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } }) do starts[#starts + 1] = { m[1] + c[1] * sx, m[2] + c[2] * sy } end
-    if K.hint then table.insert(starts, 1, { K.hint[1], K.hint[2] }) end
+    local h, more = K.hint, {}
+    if h then more[1] = { h[1], h[2], h.z, area = areaOf(h[1], h[2], h.z) } end
     -- (and from the best few of the filters finding you meanwhile, as they have it)
     for k = 1, min(4, K.hyps and #K.hyps or 0) do
-      local h = K.hyps[k].s
-      starts[#starts + 1] = { h[1], h[2], h[3], h[6], h[8] }
+      local f = K.hyps[k].s
+      more[#more + 1] = { f[1], f[2], f[3], f[6], f[8], area = areaOf(f[1], f[2], f[3]) }
     end
-    for _, p in ipairs(starts) do
-      local z, psi, phi = p[3] or prior.z, p[4], p[5]
-      if not psi then psi, phi = aim(p[1], p[2], z, first) end
-      local q, cost, cov, n = fitWell({ p[1], p[2], z, psi, phi }, list, prior, rows_)
-      if q and inside(q) and cov[1] > 0 and cov[2] > 0 then
-        local c = { q = q, cost = cost, cov = cov, n = n }
-        if not best or cost < best.cost then
-          if best and ((best.q[1] - q[1]) ^ 2 + (best.q[2] - q[2]) ^ 2 > 400) then second = best end
-          best = c
-        elseif (best.q[1] - q[1]) ^ 2 + (best.q[2] - q[2]) ^ 2 > 400 and (not second or cost < second.cost) then
-          second = c
-        end
-      end
-    end
+    local so = {}
+    for _, p in ipairs(startsFrom(more, partsNow(now))) do tryFrom(p, list, rows_, first, so) end
+    best, second = so.best, so.second
+    now = GetTime()
+    local told = tieBreak(so, now)
+    if told then best, second = told, nil end
   end
   -- (where you were last - or came in: you're not far from it, most likely)
   for _, hint in ipairs(hints or {}) do
     local sd = hintDoubt(hint, now)
-    local pr = { z = prior.z, zs = prior.zs, x = hint[1], y = hint[2], xs = sd }
-    if hint.z then pr.z, pr.zs = hint.z, min(prior.zs, max(12, sd / 2)) end
-    local psi, phi = aim(hint[1], hint[2], pr.z, first)
-    local q, cost, cov, n = fitWell({ hint[1], hint[2], pr.z, psi, phi }, list, pr, rows_)
-    if q and inside(q) and cov[1] > 0 and cov[2] > 0 and (q[1] - hint[1]) ^ 2 + (q[2] - hint[2]) ^ 2 < 9 * sd * sd
-      and cost <= FIT * FIT * n and (not best or cost < best.cost + 10) and (not near or cost < near.cost) then
-      near = { q = q, cost = cost, cov = cov, n = n }
+    local tries = { false }
+    if #K.areas > 1 then
+      -- (on the ground of each part there: the one at that height, where it's known)
+      tries = {}
+      for _, a in ipairs(K.areas) do
+        local z = hint[1] > a[1] - 30 and hint[1] < a[3] + 30 and hint[2] > a[2] - 30 and hint[2] < a[4] + 30 and groundAt(a, hint[1], hint[2])
+        if z and (not hint.z or abs(z - hint.z) < 60) then tries[#tries + 1] = { a, z } end
+      end
+    end
+    for _, t in ipairs(tries) do
+      local pr = { z = prior.z, zs = prior.zs, x = hint[1], y = hint[2], xs = sd }
+      if t then pr.z, pr.zs = t[2], t[1].ground and STAND or t[1][6] elseif hint.z then pr.z, pr.zs = hint.z, min(prior.zs, max(12, sd / 2)) end
+      local psi, phi = aim(hint[1], hint[2], pr.z, first)
+      local q, cost, cov, n = fitWell({ hint[1], hint[2], pr.z, psi, phi }, list, pr, rows_)
+      if q and t and t[1].ground then q, cost, cov, n = settled(t[1], q, list, rows_, hint[1], hint[2], sd) end
+      if q and inside(q) and cov[1] > 0 and cov[2] > 0 and (q[1] - hint[1]) ^ 2 + (q[2] - hint[2]) ^ 2 < 9 * sd * sd
+        and cost <= FIT * FIT * n and (not best or cost < best.cost + 10) and (not near or cost < near.cost) then
+        near = { q = q, cost = cost, cov = cov, n = n }
+      end
     end
   end
   local got = near or best
-  if not got then return end
+  if not got then K.judges = false return end
+  now = GetTime()
   local fit = sqrt(got.cost / got.n)
   -- (the markers since the camera stood still fit you somewhere: the filters finding you aren't taken
   -- meanwhile - this is surer, all of them at once. Where it is, roughly, kept a while: a filter taken
@@ -689,8 +916,17 @@ local function fix(now)
   local alone = near ~= nil or not second or second.cost > best.cost * 2 + 12
   S.log(fmt("F,%.3f,%d,%d,%.2f,%.1f,%s,%.1f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #list, seen, fit, doubt, near and "h" or alone and "1" or "0",
     got.q[1], got.q[2], got.q[3], got.q[4], got.q[5]))
-  if fit > FIT or doubt > FIRM or not alone then return end
-  K.f = goFrom(got.q, got.cov, now)
+  if fit > FIT or doubt > FIRM * farther(got.q) or not alone then return end
+  if seen == 0 and not near then
+    if now < (K.nextProbe or 0) then return end
+    K.nextProbe = now + 0.6
+    if another(got, list, rows_) then return end
+    now = GetTime()
+  end
+  K.f = carried(got.q, got.cov, was, now)
+  heedName(got.q, now)
+  -- (made sure of a moment, where the dungeon has other parts it could be)
+  if #K.areas > 1 then K.suspect, K.swift = now + 3, max(K.swift or 0, now + 3) end
   K.found, K.good, K.doubts, K.fixedAt, K.hyps = true, #list, 0, now, nil
   K.hint, K.doors = nil, nil
 end
@@ -795,23 +1031,116 @@ local function refix(now)
   S.log(fmt("Q,%.3f,%d,%.1f,%.1f,%.1f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #list, min(was, 99999), cost, q[1], q[2], q[3], q[4], q[5]))
   K.f = filterFrom(q, cov, now, s[4], s[5], 1)
 end
+-- found, yet something says you're elsewhere: the markers far off time and again, a loading screen, another place's
+-- name (K.suspect: till when to look) - through a portal, up or down a lift, a long fall, the filter would hang on
+-- where it had you, bending all else to it. The markers since the camera stood still, all at once: do they fit you
+-- about where you're thought to be? If not at all, tried from all over the dungeon (a few starts a frame), and where
+-- they fit you well, in one place alone, you're there
+local lose     -- (below)
+local function check(now)
+  local list, seen = fixList(now, true)
+  local n, first, back, was = 0, nil, nil, stamp(now)
+  for i, r in ipairs(list) do
+    n = n + (r.cl and 1 or 2)
+    if not r.cl and not first then first = r end
+    if r.kind == "bottom" and not back then back = r end
+    list[i] = asWent(r)
+  end
+  first = first or back
+  if #list < 4 or n < 7 or not first then return end
+  K.nextLook = now + 0.15
+  local s = K.f.s
+  local here0 = { s[1], s[2], s[3], s[6], s[8] }
+  local near = doubtOf(K.f) + 6
+  local _, cost, _, left = fitWell(here0, list, { z = s[3], zs = 12, x = s[1], y = s[2], xs = near }, n)
+  cost = cost or math.huge
+  -- (the game's name for the place says you're in another part of the dungeon than you're thought to be: looked for
+  -- there, and believed if they fit you there too)
+  local parts, here, named = partsNow(now, true), areaOf(here0[1], here0[2], here0[3]), namedOff(here0, now)
+  if not named then
+    -- (they do: nothing more to look for)
+    if cost <= 2.5 * (left or n) then
+      K.astray = nil
+      if n >= 10 then K.suspect = nil end
+      return
+    end
+    if cost <= 4 * (left or n) + 6 then return end
+    if cost > 8 * (left or n) + 20 then K.astray = (K.astray or 0) + 1 end
+    K.suspect, K.swift = max(K.suspect or 0, now + 2), max(K.swift or 0, now + 2)
+  end
+  local so = {}
+  here0.area = here
+  for _, p in ipairs(startsFrom(named and {} or { here0 }, named and parts or partsNow(now))) do tryFrom(p, list, n, first, so) end
+  local best, second = so.best, so.second
+  local sure = best and best.cost <= 3 * best.n + 6 and (named or cost >= best.cost * 3 + 25)
+    and sqrt(max(best.cov[1], best.cov[2])) <= FIRM * farther(best.q) and not (second and second.cost < best.cost * 2 + 12)
+    and not (seen == 0 and another(best, list, n))
+  now = GetTime()
+  K.nextLook = now + 0.15
+  if (K.turnAt or 0) ~= was.turn and now - was.at > 1 then return end
+  if not sure then
+    -- (nowhere they'd fit you surely - and not here, time and again: lost)
+    if (K.astray or 0) >= 3 then lose(now, "lost") end
+    return
+  end
+  local q = best.q
+  S.log(fmt("J,%.3f,%d,%.1f,%.1f,%.1f,%.1f,%.1f", now - K.t0, #list, cost, best.cost, q[1], q[2], q[3]))
+  K.f = carried(q, best.cov, was, now)
+  K.good, K.doubts, K.fixedAt, K.suspect, K.jump, K.odd, K.astray = #list, 0, now, nil, nil, nil, nil
+  K.recent = {}
+end
+function S.suspect(for_)
+  if L.mode == "sight" and K.found then
+    local now = GetTime()
+    K.suspect, K.swift = max(K.suspect or 0, now + (for_ or 3)), max(K.swift or 0, now + (for_ or 3))
+    if K.rest then K.rest.wake = true end
+  end
+end
+
 local function spots(r, now)
-  local bx, prior = K.box, K.prior
-  local w, h = bx[3] - bx[1], bx[4] - bx[2]
-  local g = max(50, min(150, max(w, h) / 6), sqrt(w * h / HYPS))
+  local prior = K.prior
+  local parts, all, most = partsNow(now), 0, 0
+  for _, a in ipairs(parts) do
+    local w, h = a[3] - a[1], a[4] - a[2]
+    all, most = all + (a.room or w * h), max(most, w, h)
+  end
+  local g = max(50, min(150, most / 6), sqrt(all / HYPS))
+  if parts[1].ground then g = max(40, sqrt(all / HYPS)) end
   local list = {}
   -- (from a marker behind the camera: its way from straight behind, the camera's tilt not known)
   local behind = r.cl
-  local function add(x, y, sd)
-    local psi, phi = aim(x, y, prior.z, r)
-    local f = newFilter(x, y, prior.z, psi, phi, { sd * sd, sd * sd, prior.zs * prior.zs, 4, 4, behind and 0.01 or 0.0025, 0.25,
-      behind and 0.1 or 0.0025 }, now)
+  local function add(x, y, sd, z, zs)
+    local psi, phi = aim(x, y, z, r)
+    local f = newFilter(x, y, z, psi, phi, { sd * sd, sd * sd, zs * zs, 4, 4, behind and 0.01 or 0.0025, 0.25, behind and 0.1 or 0.0025 }, now)
     f.lastT = r.t
     list[#list + 1] = f
   end
-  for _, h in ipairs(K.hint and { K.hint } or K.doors or {}) do add(h[1], h[2], hintDoubt(h, now) + 5) end
-  for x = bx[1] + g / 2, bx[3], g do
-    for y = bx[2] + g / 2, bx[4], g do add(x, y, g * 0.6) end
+  for _, h in ipairs(K.hint and { K.hint } or K.doors or {}) do
+    local sd = hintDoubt(h, now) + 5
+    if #K.areas > 1 and h.z then
+      add(h[1], h[2], sd, h.z, min(prior.zs, max(15, sd)))
+    elseif #K.areas > 1 then
+      -- (the height not known: as each part there has it)
+      for _, a in ipairs(K.areas) do
+        local z = h[1] > a[1] - 30 and h[1] < a[3] + 30 and h[2] > a[2] - 30 and h[2] < a[4] + 30 and groundAt(a, h[1], h[2])
+        if z then add(h[1], h[2], sd, z, a.ground and 1.5 * STAND or a[6]) end
+      end
+    else
+      add(h[1], h[2], sd, prior.z, prior.zs)
+    end
+  end
+  for _, a in ipairs(parts) do
+    if a[3] - a[1] <= g and a[4] - a[2] <= g then
+      add((a[1] + a[3]) / 2, (a[2] + a[4]) / 2, g * 0.6, a[5], a[6])
+    else
+      -- (the ground known: on it, where there's any)
+      for x = a[1] + min(g, a[3] - a[1]) / 2, a[3], g do
+        for y = a[2] + min(g, a[4] - a[2]) / 2, a[4], g do
+          local z = groundAt(a, x, y)
+          if z then add(x, y, g * 0.6, z, a.ground and 1.5 * STAND or a[6]) end
+        end
+      end
+    end
   end
   K.hyps, K.hypsAt = list, now
   S.log(fmt("H,%.3f,%d,%.0f", now - K.t0, #list, g))
@@ -822,7 +1151,6 @@ end
 -- left fits clearly worse - each of them judged on enough markers itself (or not narrowing down at all)
 local function fitOf(f) return (f.n or 0) > 0 and f.score / f.n or 0 end
 local function sift(now)
-  local bx = K.box
   local keep = {}
   local list = K.hyps
   table.sort(list, function(a, b)
@@ -832,7 +1160,7 @@ local function sift(now)
   end)
   for _, f in ipairs(list) do
     local s = f.s
-    local out = s[1] < bx[1] - 150 or s[1] > bx[3] + 150 or s[2] < bx[2] - 150 or s[2] > bx[4] + 150
+    local out = not within(s[1], s[2], 150)
     if not out and not ((f.n or 0) >= 3 and fitOf(f) > BAD) then
       local dup = false
       local df = doubtOf(f)
@@ -854,8 +1182,14 @@ local function sift(now)
   end
   if (best.n or 0) < 3 or now - (K.hypsAt or now) < SETTLED then return end
   local sure, fit = doubtOf(best), fitOf(best)
-  if best.good < 6 or sure >= FIRM or fit >= WELL or K.judges then return end
+  if best.good < 6 or sure >= FIRM * farther(best.s) or fit >= WELL or K.judges then return end
   if not K.turning and not K.moving and now - (K.turnAt or -10) < 0.6 then return end
+  -- (the ground of the dungeon known, no marker seen on the screen since: places higher and lower on it fit as well -
+  -- left to the fit of them all at once, which looks for those)
+  if (K.seenAt or -10) < (K.hypsAt or now) then
+    local a = areaOf(best.s[1], best.s[2], best.s[3])
+    if a.ground and not a.flat then return end
+  end
   local near = K.near
   if near and now - near[4] < 8 then
     local s = best.s
@@ -885,7 +1219,9 @@ local function sift(now)
   end
   lead[4] = now
   if hold > 0 and (now - lead[2] < hold or best.good - lead[3] < 4) then return end
-  K.f, K.found, K.good, K.doubts, K.fixedAt, K.hyps, K.best = best, true, best.good, 0, now, nil, nil
+  K.f, K.found, K.good, K.doubts, K.fixedAt, K.hyps, K.best, K.work = best, true, best.good, 0, now, nil, nil, nil
+  heedName(best.s, now)
+  if #K.areas > 1 then K.suspect, K.swift = now + 3, max(K.swift or 0, now + 3) end
   K.hint, K.doors, K.lead = nil, nil, nil
   local s = best.s
   S.log(fmt("M,%.3f,%d,%.2f,%.2f,%.1f,%.1f,%.1f,%.3f,%.3f", now - K.t0, #keep, fit, keep[2] and fitOf(keep[2]) or -1, sure,
@@ -958,20 +1294,22 @@ end
 ---------------------------------------------------------------------------------------------------
 -- the flight masters guided to
 ---------------------------------------------------------------------------------------------------
--- all on the continent (both, when it isn't known) far enough from the dungeon's floors and near enough
--- to its middle, nearest first; and the nearest one each of twelve ways round, in an order that swings
+-- all on the continent (both, when it isn't known) far enough from the dungeon's floors (each part of it) and near
+-- enough to its middle, nearest first; and the nearest one each of twelve ways round, in an order that swings
 -- from side to side (each one's marker far from the last one's)
 local function candidates(cont)
   local bad = db() and db().taxiBad or {}
-  local m, bx = K.mid, K.box
+  local m = K.mid
   local list = {}
   for id, p in pairs(ns.TaxiSpots or {}) do
     if cont == nil or p[4] == cont then
       local dx, dy = p[1] - m[1], p[2] - m[2]
       local d = sqrt(dx * dx + dy * dy)
-      local ox, oy = max(bx[1] - p[1], 0, p[1] - bx[3]), max(bx[2] - p[2], 0, p[2] - bx[4])
-      if (ox > NEAR or oy > NEAR) and d < FAR and (bad[id] or 0) < 3 then
-        list[#list + 1] = { id = id, x = p[1], y = p[2], z = p[3], c = p[4], dist = d, way = atan2(dy, dx), seen = 0 }
+      if d < FAR and (bad[id] or 0) < 3 and not within(p[1], p[2], NEAR) then
+        local t = { id = id, x = p[1], y = p[2], z = p[3], c = p[4], dist = d, way = atan2(dy, dx), seen = 0 }
+        -- (the way to it from the middle of a part far from the rest)
+        if K.mid2 then t.way2 = atan2(p[2] - K.mid2[2], p[1] - K.mid2[1]) end
+        list[#list + 1] = t
       end
     end
   end
@@ -1012,7 +1350,7 @@ local function pick(now)
   -- (a guess good enough to choose by: where you're found, or the best of the filters finding you once
   -- it's narrowed down; none if no marker's been seen for a while - it may have gone wrong)
   local guess = K.found and K.f or (K.best and doubtOf(K.best) < 40 and K.best) or nil
-  if guess and (lostWay(guess) or now - (K.seenAt or 0) > 3) then guess = nil end
+  if guess and (lostWay(guess) or now - (K.seenAt or 0) > 3 or K.found and (K.astray or 0) > 0) then guess = nil end
   local s, sc = guess and guess.s, scr
   if guess and sc.F then
     K.turnN = (K.turnN or 0) + 1
@@ -1042,9 +1380,12 @@ local function pick(now)
   elseif K.rough and now - K.rough[2] < 2 and sc.F then
     -- (the camera's way, roughly: the flight masters within its view, not read a moment ago)
     local half = atan(sc.U * cos(0.35)) - 0.08
+    -- (a dungeon with a part far from the rest: every fourth time as from there)
+    K.farN = (K.farN or 0) + 1
+    local far = K.mid2 ~= nil and K.rough[3] ~= nil and K.farN % 4 == 0
     local best
     for _, t in ipairs(K.cands) do
-      if usable(t, now) and now - t.seen > 0.8 and abs(wrap(t.way - K.rough[1])) < half then
+      if usable(t, now) and now - t.seen > 0.8 and abs(wrap(far and t.way2 - K.rough[3] or t.way - K.rough[1])) < half then
         if not best or t.seen < best.seen or (t.seen == best.seen and t.dist < best.dist) then best = t end
       end
     end
@@ -1210,14 +1551,15 @@ end
 
 -- a marker of flight master t, read: kept (for a first fix), into the filter
 -- you lost: found again from scratch - near where you were thought to be, first
-local function lose(now, why)
+function lose(now, why)
   local s = K.f.s
-  K.found, K.doubts, K.hyps, K.best = false, 0, nil, nil
+  K.found, K.doubts, K.hyps, K.best, K.astray, K.suspect, K.work, K.highSince = false, 0, nil, nil, nil, nil, nil, nil
   -- (its markers not believed: it's where you are, too, that's in doubt)
   K.doors = nil
   K.hint = { s[1], s[2], z = why ~= "lost" and K.f.P[I(3, 3)] < 400 and s[3] or nil, at = now, went = K.went,
     sd = min(max(doubtOf(K.f), why == "lost" and 60 or 15), 200) }
-  L.state, K.findingAt = "finding", now
+  if why == "name" then K.hint = nil end
+  L.state, K.findingAt, K.offSince = "finding", now, nil
   S.log(fmt("X,%.3f,%s", now - K.t0, why))
 end
 
@@ -1241,7 +1583,8 @@ local function use(t, x, y, cl, now)
     K.seenAt = now
     -- (which way the camera looks, roughly, from the dungeon's middle: what to guide to next)
     local m = K.mid
-    K.rough = { wrap(atan2(t.y - m[2], t.x - m[1]) + atan(r.u * cos(0.35))), now }
+    local off = atan(r.u * cos(0.35))
+    K.rough = { wrap(atan2(t.y - m[2], t.x - m[1]) + off), now, t.way2 and wrap(t.way2 + off) or nil }
   end
   local scale = K.calm and PER or PER * TURNING
   if not K.found then
@@ -1250,6 +1593,9 @@ local function use(t, x, y, cl, now)
       if not cl or r.kind == "bottom" then spots(r, now) end
       return
     end
+    -- (many of them: each flight master's marker once, while the camera stands still - the next frame it says the same)
+    if #K.hyps > 40 and K.calm and K.samples > 1 and K.hypsT == t then return end
+    K.hypsT = t
     local q, fresh = noise(), false
     for _, f in ipairs(K.hyps) do
       forward(f, now, q)
@@ -1304,7 +1650,7 @@ local function use(t, x, y, cl, now)
     -- from all at once)
     K.odd = K.odd and now - K.oddAt < 2 and K.odd + 1 or 1
     K.oddAt = now
-    if K.odd >= 3 then K.swift = max(K.swift or 0, now + 1.5) end
+    if K.odd >= 3 then K.swift, K.suspect = max(K.swift or 0, now + 1.5), max(K.suspect or 0, now + 3) end
   end
   local spell = max(K.turnAt or 0, K.moveAt or 0)
   if t.spell ~= spell then t.spell, t.looks = spell, 0 end
@@ -1388,7 +1734,7 @@ local function pause(now, map)
     local kind, id = pinNow()
     if kind == TAXI and K.cur and id == K.cur.id then L.h.giveBack(K.saved, { [id] = true }) end
   end
-  K.yielded, L.state, K.sig, K.sigAt, K.rest = true, "paused", nil, now, nil
+  K.yielded, L.state, K.sig, K.sigAt, K.rest, K.work = true, "paused", nil, now, nil, nil
   L.h.guide(true)
   S.log(fmt("P,%.3f,%s", now - K.t0, map and "map" or "yours"))
 end
@@ -1407,7 +1753,7 @@ local function resume(now)
   L.h.guide(false)
   K.yielded, K.foreignAt, K.rest, K.aside, K.swift = false, nil, nil, nil, now + 1
   local p, _, sd = L.lastPlace(L.key, now, true)
-  K.good, K.doubts, K.hyps, K.best, K.recent = 0, 0, nil, nil, {}
+  K.good, K.doubts, K.hyps, K.best, K.recent, K.work = 0, 0, nil, nil, {}, nil
   if K.found and sd and sd < 12 then
     local P = K.f.P
     P[I(1, 1)], P[I(2, 2)], P[I(3, 3)], P[I(6, 6)] = P[I(1, 1)] + sd * sd, P[I(2, 2)] + sd * sd, P[I(3, 3)] + 9, P[I(6, 6)] + 1
@@ -1424,6 +1770,138 @@ local function resume(now)
     and not (was and was.quest == s.quest and was.waypoint == s.waypoint and was.kind == s.kind and was.id == s.id) then
     S.told = true
     if ns.say then ns.say("you're followed inside: the game's arrow waits till you're out of the dungeon (Settings: Follow you inside all the time)") end
+  end
+end
+
+-- the height not known well (the markers all off the screen's top, or behind the camera, say little of it): about the
+-- ground's, where that's known
+local hz, hx, hy = { 3, 1 }, { 1, 1 }, { 2, 1 }
+local function onGround(f)
+  if K.fallAt then return end
+  local s, P = f.s, f.P
+  local vz, vp = P[I(3, 3)], P[I(1, 1)] + P[I(2, 2)]
+  if vz < 64 and vp < 450 then return end
+  local a = areaOf(s[1], s[2], s[3])
+  if not a.ground then
+    -- (its box alone known: not out of it)
+    local x, y = max(a[1], min(a[3], s[1])), max(a[2], min(a[4], s[2]))
+    if f == K.f and #K.areas > 1 and vp >= 450 and (x ~= s[1] or y ~= s[2]) then
+      update(f, x - s[1], hx, 200)
+      update(f, y - s[2], hy, 200)
+    end
+    return
+  end
+  local z = groundAt(a, s[1], s[2])
+  if z then
+    if vz >= 64 then update(f, z - s[3], hz, STAND * STAND) end
+  elseif f == K.f and vp >= 450 then
+    -- (no ground there, and your place not known well: towards the nearest there is)
+    local g = a.ground
+    local r0, c0 = floor((g[1] - s[1]) / g[3]), floor((g[2] - s[2]) / g[3])
+    for k = 2, 12 do
+      local best, bx, by
+      for i = -k, k do
+        for j = -k, k, (abs(i) == k) and 1 or 2 * k do
+          if cellOf(g, r0 + i, c0 + j) then
+            local x, y = g[1] - (r0 + i + 0.5) * g[3], g[2] - (c0 + j + 0.5) * g[3]
+            local d = (x - s[1]) ^ 2 + (y - s[2]) ^ 2
+            if not best or d < best then best, bx, by = d, x, y end
+          end
+        end
+      end
+      if best then
+        local v = max(100, best / 4)
+        update(f, bx - s[1], hx, v)
+        update(f, by - s[2], hy, v)
+        break
+      end
+    end
+  end
+end
+
+-- how it stands: found (sure enough), lost, looking a while
+local function standing(now)
+  -- (gone on so far, the way not known, that where you are is anyone's guess: found again)
+  if K.found then
+    if doubtOf(K.f) > 3 * SURE * farther(K.f.s) then lose(now, "far") end
+  end
+  -- (in another part of the dungeon, by the game's name for the place: looked at again, all at once, a moment - then
+  -- found from scratch, there)
+  if K.found and #K.areas > 1 and now >= (K.nameAt or 0) then
+    K.nameAt = now + 0.4
+    if namedOff(K.f.s, now) then
+      K.suspect, K.swift, K.offSince = max(K.suspect or 0, now + 1), max(K.swift or 0, now + 1), K.offSince or now
+      if now - K.offSince > 1.2 then lose(now, "name") end
+    else
+      K.offSince = nil
+    end
+  end
+  if L.state == "found" and K.found and #K.areas > 1 and now >= (K.partAt or 0) then
+    K.partAt = now + 0.5
+    local s = K.f.s
+    local a = areaOf(s[1], s[2], s[3])
+    K.lastPart = a
+    -- (far above or below the ground there, sure of it, a while: elsewhere, bent to it - unless found so again: a
+    -- roof, a bridge)
+    local z = a.ground and not K.highOk and not K.fallAt and K.f.P[I(3, 3)] < 400 and groundAt(a, s[1], s[2])
+    if z and abs(z - s[3]) > 45 then
+      K.highSince = K.highSince or now
+      if K.high and (K.high[1] - s[1]) ^ 2 + (K.high[2] - s[2]) ^ 2 < 3600 and abs(K.high[3] - s[3]) < 30 then
+        K.highOk = true
+      elseif now - K.highSince > 1.4 then
+        K.high = { s[1], s[2], s[3] }
+        lose(now, "lost")
+      end
+    else
+      K.highSince = nil
+    end
+  end
+  if K.found and L.state ~= "found" and K.good >= 4 and doubtOf(K.f) < SURE * farther(K.f.s) then
+    L.state, L.foundAt = "found", now
+  elseif L.state == "found" and not (K.found and doubtOf(K.f) < 1.5 * SURE * farther(K.f.s)) then
+    L.state, K.findingAt = "finding", now
+  elseif L.state == "finding" and now - (K.findingAt or now) > 6 then
+    -- (a while, and not found: how to help - the camera turned round slowly, stopping now and then)
+    L.state = "looking"
+  elseif L.state == "looking" and now - (K.findingAt or now) > 12 and #K.lags > 0 and not K.relearnt then
+    -- (long, and not found: how long the marker takes to turn learnt again - thought too short, every
+    -- marker would be taken for the next one's)
+    K.lags, K.lag, K.relearnt = {}, nil, true
+    local d = db()
+    if d then d.navLags = nil end
+    S.log(fmt("L,%.3f", now - K.t0))
+  end
+end
+
+-- the searches: a first fix while you're not found; found, the filter put right, and made sure of where something says
+-- you're elsewhere
+local function searches(now)
+  if K.work then return end
+  local still = now - (K.turnAt or -10)
+  if now >= (K.nextFix or 0) and (not K.found or still > 0.3) then
+    K.nextFix = now + (K.found and 0.5 or 0.25)
+    if K.found then refix(now) else begin(fix, now) end
+  end
+  if K.found and now > (K.suspect or 0) then K.suspect = nil end
+  if K.found and K.suspect and not K.work and now >= (K.nextLook or 0) and still >= 0.2 then begin(check, now) end
+end
+
+local function dropping(now, gone)
+  -- (falling, longer than a jump: down, how fast isn't known - at most as the game has it; once landed, looked at
+  -- whether you're where you're thought to be)
+  if plain(call(IsFalling)) == true then
+    K.fallAt = K.fallAt or now
+    local t = now - K.fallAt
+    if t > 0.9 then
+      K.deep, K.swift = true, max(K.swift or 0, now + 1)
+      if K.found and gone < 0.5 then
+        local v = min(60, 19.3 * t)
+        K.f.s[3], K.f.P[I(3, 3)] = K.f.s[3] - 0.5 * v * gone, min(K.f.P[I(3, 3)] + 2 * v * v * gone, 40000)
+      end
+    end
+  elseif K.fallAt then
+    if K.deep then S.suspect(4) end
+    K.fallAt, K.deep = nil, nil
   end
 end
 
@@ -1446,11 +1924,12 @@ local function step(now)
     K.elseAt = now + 0.1
     if elsewhere() then return pause(now, true) end
   end
+  goOn()
   -- (followed, the map closed, found and nothing moving: none read till something stirs - a key, a mouse button, you
   -- - or the marker moves without)
   if K.rest then
     local r = K.rest
-    local wake = L.watching or stirring()
+    local wake = L.watching or r.wake or stirring()
     if not wake and now >= r.next then
       r.next = now + LOOK
       local x, y = marker()
@@ -1509,6 +1988,7 @@ local function step(now)
       K.strayAt = now
     end
   end
+  dropping(now, gone)
   local zoom = plain(call(GetCameraZoom))
   if type(zoom) == "number" then K.zoom = zoom end
   local x, y, cl = marker()
@@ -1533,6 +2013,10 @@ local function step(now)
     local off = K.moving and (ahead ~= 0 or side ~= 0) and (ml or now - (K.leftAt or 0) > 2) and atan2(side, ahead) or nil
     local list = K.found and { K.f } or K.hyps or {}
     local q = noise()
+    if now >= (K.nextGround or 0) and K.areas[1].ground then
+      K.nextGround = now + 0.5
+      for _, f in ipairs(list) do onGround(f) end
+    end
     for _, f in ipairs(list) do
       local dt = now - f.at
       forward(f, now, q)
@@ -1616,32 +2100,8 @@ local function step(now)
   end
   if not calmly(x, y, cl, now) then return end
   use(t, x, y, cl, now)
-  if not K.found and now >= (K.nextFix or 0) then
-    K.nextFix = now + 0.25
-    fix(now)
-  elseif K.found and now >= (K.nextFix or 0) and now - (K.turnAt or -10) > 0.3 then
-    K.nextFix = now + 0.5
-    refix(now)
-  end
-  -- (gone on so far, the way not known, that where you are is anyone's guess: found again)
-  if K.found then
-    if doubtOf(K.f) > 3 * SURE then lose(now, "far") end
-  end
-  if K.found and L.state ~= "found" and K.good >= 4 and doubtOf(K.f) < SURE then
-    L.state, L.foundAt = "found", now
-  elseif L.state == "found" and not (K.found and doubtOf(K.f) < 1.5 * SURE) then
-    L.state, K.findingAt = "finding", now
-  elseif L.state == "finding" and now - (K.findingAt or now) > 6 then
-    -- (a while, and not found: how to help - the camera turned round slowly, stopping now and then)
-    L.state = "looking"
-  elseif L.state == "looking" and now - (K.findingAt or now) > 12 and #K.lags > 0 and not K.relearnt then
-    -- (long, and not found: how long the marker takes to turn learnt again - thought too short, every
-    -- marker would be taken for the next one's)
-    K.lags, K.lag, K.relearnt = {}, nil, true
-    local d = db()
-    if d then d.navLags = nil end
-    S.log(fmt("L,%.3f", now - K.t0))
-  end
+  searches(now)
+  standing(now)
   -- (followed: where you're found noted now and then - kept over a /reload, the map opening shows it at once)
   if L.follow and L.state == "found" and now >= (K.noteAt or 0) then
     K.noteAt = now + NOTE
@@ -1732,7 +2192,18 @@ function S.start(key, frames, continent, zmid, zspan, hint)
   end
   if n == 0 then return false end
   local now = GetTime()
-  K.box, K.mid = bx, { (bx[1] + bx[3]) / 2, (bx[2] + bx[4]) / 2 }
+  -- (its parts, where they lie far apart: the main one's middle; the middle of one far from that, if there's one)
+  local parts, one = type(frames.find) == "table" and #frames.find > 0 and frames.find or nil, bx
+  K.mid2 = nil
+  if parts then
+    one = parts[1]
+    for _, a in ipairs(parts) do
+      local dx, dy = (a[1] + a[3] - one[1] - one[3]) / 2, (a[2] + a[4] - one[2] - one[4]) / 2
+      if dx * dx + dy * dy > 3000 * 3000 then K.mid2 = { (a[1] + a[3]) / 2, (a[2] + a[4]) / 2 } end
+    end
+  end
+  K.areas = parts or { { bx[1], bx[2], bx[3], bx[4] } }
+  K.box, K.mid = bx, { (one[1] + one[3]) / 2, (one[2] + one[4]) / 2 }
   K.cont = continent
   K.cands, K.around = candidates(continent)
   if #K.around < 3 then return false end
@@ -1743,6 +2214,16 @@ function S.start(key, frames, continent, zmid, zspan, hint)
   -- masters' round about, give or take a lot)
   local known = not zmid and db() and type(db().navZ) == "table" and tonumber(db().navZ[tostring(key)]) or nil
   K.prior = { z = zmid or known or hz / nz, zs = zmid and zspan or known and 60 or HEIGHT }
+  if not parts then K.areas[1][5], K.areas[1][6] = K.prior.z, K.prior.zs end
+  for _, a in ipairs(K.areas) do
+    if a.ground and not a.room then
+      local _, none = a.ground[7]:gsub(" ", "")
+      a.room = (#a.ground[7] - none) * a.ground[3] ^ 2
+      local low, high = 255, 0
+      for c in a.ground[7]:gmatch("[^ ]") do low, high = min(low, c:byte()), max(high, c:byte()) end
+      a.flat = (high - low) * a.ground[6] < 40
+    end
+  end
   K.mine = {}
   for _, t in ipairs(K.cands) do K.mine[t.id] = true end
   K.saved = L.h.remember(K.mine)
@@ -1751,6 +2232,9 @@ function S.start(key, frames, continent, zmid, zspan, hint)
   if saved.waypoint then call(C_SuperTrack.SetSuperTrackedUserWaypoint, false) end
   L.h.guide(false)
   K.rest, K.retryAt, K.noteAt, K.elseAt, K.aside, K.swift, K.jump, K.odd, K.wayAt, K.calm = nil, 0, 0, 0, nil, 0, nil, nil, nil, true
+  K.suspect, K.work, K.nextLook, K.fallAt, K.deep, K.astray, K.nextGround = nil, nil, 0, nil, nil, nil, 0
+  if K.lastKey ~= key then K.lastKey, K.lastPart, K.nameIn, K.high, K.highOk = key, nil, {}, nil, nil end
+  K.tie, K.nameAt, K.offSince, K.partAt, K.nextProbe = nil, 0, nil, 0, 0
   K.oa, K.os, K.went, K.odoAt, K.strayAt, K.vel, K.lead, K.door, K.nextWay, K.blamed = 0, 0, 0, nil, nil, nil, nil, nil, 0, {}
   K.found, K.good, K.doubts, K.yielded, K.holdUntil, K.hyps, K.best, K.nextSift = false, 0, 0, false, 0, nil, nil, 0
   K.anySeen, K.silent, K.findingAt, K.foreignAt, K.seenAt = false, 0, now, nil, nil
@@ -1831,7 +2315,7 @@ function S.stop()
     L.h.giveBack(aside, mine)
   end
   L.h.guide(true)
-  K.found, K.yielded, K.saved, K.aside, K.cur, K.shown, K.rest, K.jump = false, false, nil, nil, nil, nil, nil, nil
+  K.found, K.yielded, K.saved, K.aside, K.cur, K.shown, K.rest, K.jump, K.work = false, false, nil, nil, nil, nil, nil, nil, nil
   S.log(fmt("Q,%.3f", GetTime() - (K.t0 or 0)))
 end
 

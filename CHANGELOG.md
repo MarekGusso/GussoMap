@@ -2,6 +2,14 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.21.0
+
+- Hyjal Summit and The Barrow Deeps have maps of their own: drawn for Gusso Map from the raids' own ground, walls and water, on paper, as the game's dungeon maps look – no more patchwork of minimap tiles. Hyjal Summit has four floors (the summit, the Undergrove, the Emerald Antechamber, the Dreambound Pinnacle), the Barrow Deeps two (the caves; Vor'danaar Prison with the Shadow Expanse), with the names of their places and where each way down, up or through a portal leads – click it for that floor.
+- Every boss of both raids has its skull on them, those behind the prison door and in the Rootspire's depths too.
+- In Hyjal Summit you're found now, on each of its floors. Its parts lie far from one another in the world (the last fight's 9,000 yards off), and nearly all the flight masters you're found by had been left out for it.
+- Going through a portal, down the pit or falling a long way, you're looked for anew at once, helped by the game's name for the place, and found on the floor you're on – before, the map could hang on to where you were.
+- A search for you is spread over some frames, so it doesn't make the game stutter.
+
 ## 2.20.0
 
 - Inside a dungeon or raid, Gusso Map now follows you all the time, not only while the map is open. It opens on you at once, on the floor you're on – also when you've gone up or down, or into another part of the dungeon, since you last looked. A setting turns it off (Settings: *Follow you inside all the time*): then it looks for you while the map is open, as before.

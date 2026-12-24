@@ -435,6 +435,13 @@ end
 function Region:GetText() return self.text end
 function Region:SetTextColor(r, g, b) self.tcol = { r, g, b } end
 function Region:SetFontObject() end
+function Region:SetFont(path, size, flags)
+  if type(path) ~= "string" or type(size) ~= "number" or size <= 0 then error("bad font " .. tostring(path) .. " " .. tostring(size)) end
+  self.font2 = { path, size, flags }
+  return true
+end
+function Region:SetShadowColor() end
+function Region:SetShadowOffset() end
 function Region:SetJustifyH() end
 function Region:SetJustifyV() end
 function Region:GetStringWidth() return #(self.text or "") * 6 end

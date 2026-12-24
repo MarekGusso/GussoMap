@@ -355,7 +355,7 @@ for line in io.lines(DIR .. "/GussoMap.toc") do
   line = line:gsub("\r", "")
   if line ~= "" and not line:match("^##") then files[#files + 1] = DIR .. "/" .. line:gsub("\\", "/") end
 end
-check(#files == 23, "the toc lists 23 files (" .. #files .. ")")
+check(#files == 24, "the toc lists 24 files (" .. #files .. ")")
 local ns = M.load(files, "GussoMap")
 check(ns.MapPlaces and ns.MapFlights and ns.MapDungeonMaps and ns.MapMinimap and ns.SEED, "OpenMap's data and the seed load")
 -- (someone who has played with it: the flight masters this character learned)
@@ -2160,8 +2160,8 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
--- a raid of Forever's own the places' list hasn't (The Barrow Deeps): inside, its map of tiles; its bosses
--- and their loot from the journal's raid page, what its trash drops apart (no number, not one to kill)
+-- a raid of Forever's own (The Barrow Deeps): inside, its map drawn for Gusso Map; its bosses and their loot from
+-- the journal's raid page, what its trash drops apart (no number, not one to kill)
 do
   ForeverDungeonJournal_NS = { DB = { ["Barrow Deeps"] = { raidPage = true, quests = {}, bosses = {
     { name = "Chillhowl", loot = { { 279001, "Frostbitten Band", "Finger", 4 } } }, { name = "Amethrax", loot = {} },
@@ -2175,8 +2175,14 @@ do
   local lines = {}
   for _, r in ipairs(D.rows) do if r.shown then lines[#lines + 1] = r.text.text end end
   local joined = table.concat(lines, "\n")
-  check(D.frame:IsShown() and D.inst[1] == 3052 and D.floors and D.floors.tiled == 1 and D.floors[1].part,
-    "The Barrow Deeps: inside, its map of tiles")
+  check(D.frame:IsShown() and D.inst[1] == 3052 and D.floors and D.floors.own == ns.RaidMaps[3052] and #D.floors == 2
+    and D.pic.shown and D.pic.file == ns.MEDIA .. "Raids\\BarrowDeeps" and near(D.pic.tc[4], 1365 / 2048) and not D.credit.shown,
+    "The Barrow Deeps: inside, its own map drawn for us")
+  -- (its places' names on it, its title)
+  local named = {}
+  for _, t in ipairs(D.names) do if t.shown then named[t.text] = t end end
+  check(named["Shimmering Cavern"] and named["Lair of the Seer"] and named["The Barrow Deeps"] and not named["Vault of Chains"]
+    and named["The Barrow Deeps"].font2[2] > named["Shimmering Cavern"].font2[2], "its places' names on it, its title")
   check(joined:find("1.  Chillhowl", 1, true) and joined:find("2.  Amethrax", 1, true) and joined:find("Trash drops", 1, true)
     and not joined:find("3.", 1, true), "its bosses from the journal's raid page, numbered; its trash's drops apart")
   local trash
@@ -2195,8 +2201,8 @@ do
   local function pinOf(name)
     for _, p in ipairs(D.pins) do if p.shown and p.boss and p.boss.name == name then return p.points[#p.points] end end
   end
-  -- the five open from the start where a guide's map has them (Gusso Map's own places), the three behind
-  -- the prison door not; its three ways in, named
+  -- the five open from the start where a guide's map has them (Gusso Map's own places), the four behind the prison
+  -- door on the floor below; its three ways in, named, and the way down
   local real = D.BOSS_PLACES[3052]
   local pa0, pc0 = pinOf("Amethrax"), pinOf("Chillhowl")
   local ua0, va0 = D.toPicture(fr, real["Amethrax"][1], real["Amethrax"][2])
@@ -2207,14 +2213,31 @@ do
     local at = p and D.onFloors(p[1], p[2])
     if at and at[1] == 1 and at[2] > 0.05 and at[2] < 0.95 and at[3] > 0.05 and at[3] < 0.95 then five = five + 1 end
   end
-  check(five == 5 and not real["Sonya Darkhallow"] and not real["Ravus and Darlissa"] and not real["Del'lynar Songwood"]
+  for _, name in ipairs({ "Del'lynar Songwood", "Ravus and Darlissa", "Sonya Darkhallow", "Umbrinoth" }) do
+    local p = real[name]
+    local at = p and D.onFloors(p[1], p[2], p[3], p.floor)
+    if at and at[1] == 2 and at[2] > 0.05 and at[2] < 0.95 and at[3] > 0.05 and at[3] < 0.95 then five = five + 1 end
+  end
+  check(five == 9
     and pa0 and near(pa0[4], ua0 * D.art.w, 1) and near(pa0[5], -va0 * D.art.h, 1) and pc0 and near(pc0[4], uc0 * D.art.w, 1)
-    and near(pc0[5], -vc0 * D.art.h, 1), "its five open bosses on its map, where a guide's map has them (the prison's three not)")
+    and near(pc0[5], -vc0 * D.art.h, 1), "its five open bosses on its map, where a guide's map has them; the prison's four on the floor below")
   local ways, drawn = {}, {}
   for _, s in ipairs(D.spotList) do if s.kind == "in" and s.floor == 1 then ways[#ways + 1] = s.label end end
   for _, b in ipairs(D.spots) do if b.shown and b.label.text ~= "" then drawn[#drawn + 1] = b.label.text end end
-  check(table.concat(ways, ",") == "Winterspring,Mount Hyjal,Blackmaw Hold" and #drawn == 3, "its three ways in on its map, named")
-  Loc.get, Loc.doubt = function() return 700.04, 12.3, 400 end, function() return 30 end
+  check(table.concat(ways, ",") == "Winterspring,Mount Hyjal,Blackmaw Hold" and #drawn == 4 and drawn[4] == "> Vor'danaar Prison",
+    "its three ways in on its map, named; the way down to the prison")
+  for _, b in ipairs(D.spots) do if b.shown and b.label.text == "> Vor'danaar Prison" then b.scripts.OnClick(b, "LeftButton") break end end
+  named = {}
+  for _, t in ipairs(D.names) do if t.shown then named[t.text] = true end end
+  check(D.floorIdx == 2 and D.pic.file == ns.MEDIA .. "Raids\\BarrowPrison" and named["Vault of Chains"] and not named["Shimmering Cavern"],
+    "a click on it: the prison's floor, its own names")
+  D.turn(-1)
+  -- (which floor a place is on: by where it is, and how high)
+  local at = D.floors.own.at
+  check(at(838, 265, 597) == 1 and at(776, -44, 640) == 1 and at(776, -44, 552) == 2 and at(1036, -447, 541) == 2 and at(1230, 285, 528) == 1
+    and at(778, 60, 550) == 2 and at(778, 60, 606, 2) == 2 and at(778, 60, 602, 1) == 1 and at(408, -28, 640) == 1 and at(776, -44) == 1,
+    "the floor a place is on, in the Barrow Deeps")
+  Loc.get, Loc.doubt = function() return 700.04, 212.3, 620 end, function() return 30 end
   M.alt = true
   rowOf("Chillhowl").scripts.OnClick(rowOf("Chillhowl"), "LeftButton")
   local unsure = not (GussoMapDB.bossMarks and GussoMapDB.bossMarks["3052"])
@@ -2222,22 +2245,22 @@ do
   rowOf("Chillhowl").scripts.OnClick(rowOf("Chillhowl"), "LeftButton")
   M.alt = false
   local mk = GussoMapDB.bossMarks and GussoMapDB.bossMarks["3052"] and GussoMapDB.bossMarks["3052"]["Chillhowl"]
-  local u, v = D.toPicture(fr, 700, 12.3)
+  local u, v = D.toPicture(fr, 700, 212.3)
   local pc = pinOf("Chillhowl")
-  check(unsure and mk and mk[1] == 700 and mk[2] == 12.3 and mk[3] == 400 and pc and near(pc[4], u * D.art.w, 1) and near(pc[5], -v * D.art.h, 1),
+  check(unsure and mk and mk[1] == 700 and mk[2] == 212.3 and mk[3] == 620 and pc and near(pc[4], u * D.art.w, 1) and near(pc[5], -v * D.art.h, 1),
     "Alt-click a boss, where you are found: marked there, its skull on the map (not while unsure)")
-  D.BOSS_PLACES[3052] = { ["Amethrax"] = { 500, -300, 300 }, ["Chillhowl"] = { 0, 0, 300 } }
+  D.BOSS_PLACES[3052] = { ["Amethrax"] = { 500, 300, 640 }, ["Chillhowl"] = { 200, 120, 640 } }
   f:Hide()
   M.now = M.now + 1
   GussoMap_Toggle()
   local pa, pc2 = pinOf("Amethrax"), pinOf("Chillhowl")
-  local ua, va = D.toPicture(D.frames[1], 500, -300)
+  local ua, va = D.toPicture(D.frames[1], 500, 300)
   check(pa and near(pa[4], ua * D.art.w, 1) and near(pa[5], -va * D.art.h, 1) and pc2 and near(pc2[4], u * D.art.w, 1),
     "Gusso Map's own places of bosses on it too, yours first")
   M.alt, M.shift = true, true
   rowOf("Chillhowl").scripts.OnClick(rowOf("Chillhowl"), "LeftButton")
   M.alt, M.shift = false, false
-  local uc = D.toPicture(D.frames[1], 0, 0)
+  local uc = D.toPicture(D.frames[1], 200, 120)
   local pc3 = pinOf("Chillhowl")
   check(not GussoMapDB.bossMarks["3052"]["Chillhowl"] and pc3 and near(pc3[4], uc * D.art.w, 1), "Alt-Shift-click: your mark taken away")
   Loc.get, Loc.doubt = get, doubt
@@ -2315,9 +2338,29 @@ do
   D.kill("Hukku")
   check(not one and D.isKilled(group), "the group killed with all of its")
   open(2981, "raid")
-  local hy = 0
-  for _, p in pairs(D.BOSS_PLACES[2981]) do if D.onFloors(p[1], p[2], p[3]) then hy = hy + 1 end end
-  check(hy == 13 and waysIn() == 1, "Hyjal Summit: its thirteen bosses' places on its map; its way in")
+  local hy, on = 0, {}
+  for name, p in pairs(D.BOSS_PLACES[2981]) do
+    local at = D.onFloors(p[1], p[2], p[3], p.floor)
+    if at and at[2] > 0.03 and at[2] < 0.97 and at[3] > 0.03 and at[3] < 0.97 then
+      hy = hy + 1
+      on[at[1]] = (on[at[1]] or 0) + 1
+    end
+  end
+  check(hy == 13 and on[1] == 8 and on[2] == 2 and on[3] == 2 and on[4] == 1 and waysIn() == 1,
+    "Hyjal Summit: its thirteen bosses' places on its four floors; its way in")
+  -- the journal's bosses ours haven't (one new to it), on its floor of the same name: its own reckoning of that
+  -- picture, turned round; the ones we have, where ours are
+  ForeverDungeonJournal_NS = { DB = { ["Hyjal Summit"] = { quests = {}, bosses = { { name = "Bandalar" }, { name = "Newcomer" }, { name = "Lost One" } } } },
+    DUNGEON_MAPS = { ["Hyjal Summit"] = { floors = { { texture = "a", label = "Hyjal Summit" }, { texture = "b", label = "The Undergrove" }, { texture = "c", label = "Somewhere" } },
+      bosses = { { name = "Bandalar", floor = 1, x = 0.9, y = 0.9 }, { name = "Newcomer", floor = 2, x = 0.4, y = 0.5 }, { name = "Lost One", floor = 3, x = 0.5, y = 0.5 } } } },
+    DungeonPosOnMap = function(key, x, y) if key == "Hyjal Summit|2" then return (5000 - y) / 1700, (-4500 - x) / 1130 end end }
+  f:Hide()
+  M.now = M.now + 1
+  GussoMap_Toggle()
+  local nb, bd = bossOf("Newcomer"), bossOf("Bandalar")
+  local nu, nv = D.toPicture(D.frames[2], -4500 - 0.5 * 1130, 5000 - 0.4 * 1700)
+  check(#D.floors == 4 and nb.at and nb.at[1] == 2 and near(nb.at[2], nu, 1e-3) and near(nb.at[3], nv, 1e-3) and bd.at[1] == 1 and bd.at[2] < 0.5
+    and not bossOf("Lost One").at, "a boss only the journal has: on our floor of its floor's name, where it lies in the world")
   f:Hide()
   check(#M.errors == 0, "no errors")
   ForeverDungeonJournal_NS = nil
@@ -2870,20 +2913,116 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
 end
 
--- a raid of Forever's own out after the places' list (Hyjal Summit): its map of tiles knows it; its
--- entrance is Gusso Map's own, on Mount Hyjal's map, with no continent - the flight masters of both
--- continents tried, the one the game guides to from there kept
+-- Hyjal Summit, its parts far from one another in the world (the last fight's 9000 yards off): found in each of them,
+-- the map on its floor; the flight masters each judged by the parts, not by all the world between them. Its entrance
+-- is on Mount Hyjal's map, with no continent - the flight masters of both continents tried, the one the game guides to
+-- from there kept
 do
   local Loc = ns.Locate
-  local TM = ns.DungeonTiles[2981]
   local cont = "none"
   for _, e in ipairs(ns.MapPlaces.instances) do
     for _, i in ipairs(e[4]) do if i[1] == 2981 then cont = e[1] end end
   end
-  check(TM and TM.n == "Hyjal Summit" and TM.raid and cont == nil, "Hyjal Summit: in the maps of tiles; its entrance on a zone's map, its continent not said")
+  check(ns.RaidMaps[2981] and not ns.DungeonTiles[2981] and cont == nil, "Hyjal Summit: a map of its own; its entrance on a zone's map, its continent not said")
   M.taxi, M.facing, M.speed = ns.TaxiSpots, nil, 0
   M.routeCont = 1
   M.instance, M.instanceKind, M.instanceID = true, "raid", 2981
+  M.best, M.pos = nil, nil
+  local function findAt(x, y, z, floor, what)
+    M.inside = { x, y, z }
+    local t0 = M.now
+    M.tick(0.02, 60)
+    for _ = 1, 900 do
+      M.tick(0.02)
+      local a, b = Loc.get(M.now)
+      if Loc.state == "found" and D.you.shown and a and math.abs(a - x) < 8 and math.abs(b - y) < 8 then break end
+    end
+    local a, b, c = Loc.get(M.now)
+    local u, v = D.toPicture(D.frames[floor], x, y)
+    local at = D.you.points and D.you.points[#D.you.points]
+    check(Loc.state == "found" and D.you.shown and a and math.abs(a - x) < 8 and math.abs(b - y) < 8 and D.floorIdx == floor
+      and at and near(at[4], u * D.art.w, 8 / (D.frames[floor][4] - D.frames[floor][2]) * D.art.w + 1),
+      ("%s: found (%.1f s; %.1f, %.1f, %.1f yd off), the map on its floor: %s"):format(what, M.now - t0, a and a - x or -99, b and b - y or -99,
+        c and c - z or -999, tostring(D.floorText.text)))
+  end
+  M.stQuest, M.nav = 10, {}
+  f:Hide()
+  M.fire("PLAYER_ENTERING_WORLD")
+  M.now = M.now + 300
+  GussoMap_Toggle()
+  check(D.frame:IsShown() and D.inst and D.inst[1] == 2981 and D.inst[2] == "Hyjal Summit" and D.inst[3] == true
+    and D.floors and D.floors.own and #D.floors == 4 and D.floorIdx == 1 and D.levels.text:find("raid", 1, true),
+    "inside Hyjal Summit: its own map of four floors, a raid")
+  findAt(-5046, 4530, 1127, 1, "in the Verdant Labyrinth")
+  findAt(-4908, 4409, 372, 2, "in the Undergrove")
+  findAt(-5049, 5020, 1044, 3, "in the Emerald Antechamber")
+  findAt(-4792, 14270, 918, 4, "on the Dreambound Pinnacle")
+  findAt(-5618, 5138, 1336, 1, "on the Southern Peaks")
+  local db = ns.db()
+  local kal, all = 0, 0
+  for _ = 1, 300 do
+    M.tick(0.02)
+    local p = M.nav.kind == 2 and ns.TaxiSpots[M.nav.id]
+    if p then
+      all = all + 1
+      if p[4] == 1 then kal = kal + 1 end
+    end
+  end
+  check(all > 0 and kal / all > 0.75, ("the flight masters turned to now: Kalimdor's mostly (%d of %d)"):format(kal, all))
+  -- (which floor a place is on: by where it is, and how high)
+  local at = D.floors.own.at
+  check(at(-5050, 4870, 1194) == 1 and at(-5050, 4870, 1080) == 3 and at(-5049, 5029, 1042) == 3 and at(-5049, 5029, 1190) == 1 and at(-4783, 4545, 1068) == 1
+    and at(-4783, 4545, 300) == 2 and at(-4703, 4662, 1067) == 1 and at(-5190, 5060, 1118) == 1 and at(-4792, 14273, 917) == 4 and at(-5046, 4530) == 1
+    and at(-5046, 4530, nil, 2) == 2, "the floor a place is on, at Hyjal Summit")
+  f:Hide()
+  check(not Loc.running and M.stQuest == 10, "closed: the quest guided to again")
+  check(#M.errors == 0, "no errors")
+  if db then db.taxiBad = nil end
+  -- (not found, the game's name for the place: its floor, where only that one has it)
+  local loc = db.dungeonLocate
+  GussoMapAPI.Set("dungeonLocate", false)
+  M.tick(0.1, 40)
+  M.subzone = "Burial Chamber"
+  GussoMap_Toggle()
+  local byName = D.floorIdx
+  f:Hide()
+  M.subzone = "The Undergrove"
+  GussoMap_Toggle()
+  M.tick(0.02, 3)
+  check(byName == 2 and D.floorIdx == 1 and not D.you.shown, "not found there: the floor by the game's name for the place, one only it has")
+  f:Hide()
+  M.subzone = nil
+  GussoMapAPI.Set("dungeonLocate", loc)
+  M.routeCont, M.inside, M.stQuest = nil, nil, nil
+  M.instance, M.instanceKind, M.instanceID = false, nil, nil
+  M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
+  M.fire("PLAYER_ENTERING_WORLD")
+  -- looked at from elsewhere: its floors a turn away
+  GussoMap_Toggle()
+  D.open({ 2981, "Hyjal Summit", true })
+  M.tick(0.02, 5)
+  local first = D.floorIdx
+  D.turn(1)
+  M.tick(0.02, 3)
+  check(not D.inside and first == 1 and D.floorIdx == 2 and D.floorText.text:find("The Undergrove", 1, true) and D.pic.shown
+    and D.pic.file == ns.MEDIA .. "Raids\\HyjalUndergrove" and (D.tiledN or 0) == 0, "Hyjal Summit from elsewhere: its next floor")
+  f:Hide()
+  check(#M.errors == 0, "no errors")
+end
+
+-- a raid of Forever's own the places' list hasn't (the Scarlet Enclave): its map of tiles knows it; its continent not
+-- known - the flight masters of both continents tried, the one the game guides to from there kept
+do
+  local Loc = ns.Locate
+  local TM = ns.DungeonTiles[2856]
+  local cont = "none"
+  for _, e in ipairs(ns.MapPlaces.instances) do
+    for _, i in ipairs(e[4]) do if i[1] == 2856 then cont = e[1] end end
+  end
+  check(TM and TM.n == "Scarlet Enclave" and TM.raid and cont == "none", "the Scarlet Enclave: in the maps of tiles, not in the places' list")
+  M.taxi, M.facing, M.speed = ns.TaxiSpots, nil, 0
+  M.routeCont = 0
+  M.instance, M.instanceKind, M.instanceID = true, "raid", 2856
   M.best, M.pos = nil, nil
   local a = TM.a[1]
   local low
@@ -2899,9 +3038,9 @@ do
   M.fire("PLAYER_ENTERING_WORLD")
   M.now = M.now + 300
   GussoMap_Toggle()
-  check(D.frame:IsShown() and D.inst and D.inst[1] == 2981 and D.inst[2] == "Hyjal Summit" and D.inst[3] == true
+  check(D.frame:IsShown() and D.inst and D.inst[1] == 2856 and D.inst[2] == "Scarlet Enclave" and D.inst[3] == true
     and D.floors and D.floors.tiled and D.floors[D.floorIdx].part == a and D.levels.text:find("raid", 1, true),
-    "inside Hyjal Summit: its map of tiles, a raid")
+    "inside the Scarlet Enclave: its map of tiles, a raid")
   local t0 = M.now
   for _ = 1, 600 do
     M.tick(0.02)
@@ -2969,10 +3108,10 @@ do
     local p = M.nav.kind == 2 and ns.TaxiSpots[M.nav.id]
     if p then
       all = all + 1
-      if p[4] == 1 then kal = kal + 1 end
+      if p[4] == 0 then kal = kal + 1 end
     end
   end
-  check(all > 0 and kal / all > 0.75, ("the flight masters turned to now: Kalimdor's mostly (%d of %d)"):format(kal, all))
+  check(all > 0 and kal / all > 0.75, ("the flight masters turned to now: the Eastern Kingdoms' mostly (%d of %d)"):format(kal, all))
   f:Hide()
   check(not Loc.running and M.stQuest == 10, "closed: the quest guided to again")
   check(#M.errors == 0, "no errors")
@@ -2981,15 +3120,16 @@ do
   M.instance, M.instanceKind, M.instanceID = false, nil, nil
   M.best, M.pos, M.facing = 1411, { 0.5, 0.4 }, 0.5
   M.fire("PLAYER_ENTERING_WORLD")
-  -- looked at from elsewhere: a map whose terrain is its map as outdoors, another (Ruins of Lordaeron)
-  -- as indoors; its other parts a turn away, named by which way they are
+  -- looked at from elsewhere: a map whose terrain is its map (Blackmaw Hold) as outdoors, another (Ruins of
+  -- Lordaeron) as indoors; its other parts a turn away, named by which way they are
   M.indoors = true
   GussoMap_Toggle()
-  D.open({ 2981, "Hyjal Summit", true })
+  D.open({ 2974, "Blackmaw Hold", false })
   M.tick(0.02, 5)
   local r3, o3, g3, d3 = looks()
-  check(not D.inside and D.floorIdx == 1 and #D.floors == #TM.a and #TM.a > 1 and g3 > 0 and r3 == o3 and d3 == 0,
-    ("Hyjal Summit from elsewhere: its terrain (%d pieces, %d rooms)"):format(g3, r3))
+  check(not D.inside and D.floorIdx == 1 and #D.floors == 1 and ns.DungeonTiles[2974].o and g3 > 0 and r3 == o3 and d3 == 0,
+    ("Blackmaw Hold from elsewhere: its terrain (%d pieces, %d rooms)"):format(g3, r3))
+  D.open({ 2856, "Scarlet Enclave", true })
   D.turn(1)
   M.tick(0.02, 3)
   check(D.floorIdx == 2 and D.floorText.text:find("Map, ", 1, true) and #M.errors == 0, "its next part: \"" .. tostring(D.floorText.text) .. "\"")

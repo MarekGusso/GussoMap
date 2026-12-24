@@ -610,6 +610,9 @@ local PLACES = {
   [469] = { 397, 483, { -7672, -1107, 397 } },   -- Blackwing Lair
   [509] = { -65, 106, { -8437, 1519, 32 } },   -- Ruins of Ahn'Qiraj
   [531] = { -113, 145, { -8221, 2014, 129 } },   -- Temple of Ahn'Qiraj
+  -- (Forever's raids: the ways in, as their maps have them)
+  [2981] = { 268, 1432, { -5047, 5128, 1162 } },   -- Hyjal Summit
+  [3052] = { 523, 738, { 512, 697, 650 }, { 1207, 777, 701 }, { 179, 165, 628 } },   -- The Barrow Deeps
 }
 
 -- where you came in, most likely, when it's not long ago: this dungeon's doors, as known, and as found before
@@ -641,8 +644,8 @@ function L.door(key, now, x, y, z, went)
   d.navDoors[tostring(key)] = own
 end
 
--- key: the dungeon (its mapID); frames: its floors' boxes (DungeonFrames.lua, DungeonTiles.lua), for its
--- middle; continent of its entrance (0, 1); zmid, zspan: its height, when that's known
+-- key: the dungeon (its mapID); frames: its floors' boxes (DungeonFrames.lua, DungeonTiles.lua, RaidMaps.lua - .find:
+-- where in the world it is, part by part), for its middle; continent of its entrance (0, 1); zmid, zspan: its height, when that's known
 function L.start(key, frames, continent, zmid, zspan)
   if L.running and L.key == key then return true end
   if L.running then L.stop() end
@@ -658,7 +661,9 @@ function L.start(key, frames, continent, zmid, zspan)
   if not L.available() or type(frames) ~= "table" then return false end
   L.ctx = { key, frames, continent, zmid, zspan }
   local cx, cy, n = 0, 0, 0
-  for _, f in ipairs(frames) do
+  -- (its parts lying far apart: the main one's middle)
+  local parts = type(frames.find) == "table" and frames.find or nil
+  for _, f in ipairs(parts and { parts[1] } or frames) do
     if f then cx, cy, n = cx + (f[1] + f[3]) / 2, cy + (f[2] + f[4]) / 2, n + 1 end
   end
   if n == 0 then return false end
@@ -678,7 +683,7 @@ function L.start(key, frames, continent, zmid, zspan)
   mid[1], mid[2], mid[3] = cx, cy, zmid or hz / #flights
   zKnown, height = zmid ~= nil, zmid and zspan or HEIGHT
   box[1], box[2], box[3], box[4] = math.huge, math.huge, -math.huge, -math.huge
-  for _, f in ipairs(frames) do
+  for _, f in ipairs(parts or frames) do
     if f then
       box[1], box[2] = math.min(box[1], f[1]), math.min(box[2], f[2])
       box[3], box[4] = math.max(box[3], f[3]), math.max(box[4], f[4])
@@ -779,7 +784,14 @@ mover:SetScript("OnUpdate", function()
 end)
 mover:RegisterEvent("PLAYER_ENTERING_WORLD")
 mover:RegisterEvent("PLAYER_LOGOUT")
+-- (you may be elsewhere at once - through a portal, up a lift: the name of the place changes, or a loading screen's
+-- gone by)
+for _, e in ipairs({ "LOADING_SCREEN_DISABLED", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS" }) do pcall(mover.RegisterEvent, mover, e) end
 mover:SetScript("OnEvent", function(_, event, login, reload)
+  if event == "LOADING_SCREEN_DISABLED" or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" then
+    if L.mode == "sight" and ns.Sight then ns.Sight.suspect(event == "LOADING_SCREEN_DISABLED" and 6 or 3) end
+    return
+  end
   -- (out of the game, or a /reload: what the game guided you to given back)
   if event == "PLAYER_LOGOUT" then return L.stop() end
   -- (through a door, not into the game or by a /reload: you're at one of the dungeon's)
