@@ -21,7 +21,7 @@
 -- quests beside the map), Social.lua (guild and friends), Search.lua, Settings.lua.
 
 local ADDON_NAME, ns = ...
-local VERSION = "2.18.0"
+local VERSION = "2.19.0"
 
 local WORLD = 947
 local MEDIA = "Interface\\AddOns\\GussoMap\\Media\\"
@@ -86,7 +86,7 @@ ns.V, ns.UI = V, UI
 ns.plain, ns.call, ns.clamp, ns.smooth, ns.say, ns.sound, ns.isSecret = plain, call, clamp, smooth, say, sound, isSecret
 function ns.db() return DB end
 -- settings and their defaults (each file adds its own)
-ns.DEFAULTS = { bindM = true, unexplored = "dim", brightness = 1, moveFade = false }
+ns.DEFAULTS = { bindM = true, pvpGameMap = true, unexplored = "dim", brightness = 1, moveFade = false }
 -- each file's part in what happens: build (the window made), show, hide, tick (now, dt), view (it moved),
 -- login, setting (key, value), explored (a zone's map changed)
 ns.hooks = { build = {}, show = {}, hide = {}, tick = {}, view = {}, login = {}, setting = {}, explored = {} }
@@ -2471,10 +2471,18 @@ function Bind.apply()
   ClearOverrideBindings(Bind.owner)
   local keys = Bind.keys()
   Bind.applied = table.concat(keys, " ")
-  if DB.bindM then
+  if DB.bindM and not (DB.pvpGameMap and Bind.pvp()) then
     for _, k in ipairs(keys) do SetOverrideBinding(Bind.owner, false, k, "GUSSOMAP_TOGGLE") end
   end
   Bind.busy = false
+end
+
+-- in a battleground or an arena: there the world map's keys are the game's own map's - it shows the
+-- battleground, you, your team and the flags; ours can't, the game telling addons nothing of where you are
+function Bind.pvp()
+  local inside, kind = IsInInstance()
+  kind = plain(inside) and plain(kind)
+  return kind == "pvp" or kind == "arena"
 end
 
 -- your key bindings changed: the world map's keys again, if they're others now
@@ -2514,7 +2522,7 @@ GussoMapAPI = {
   Set = function(key, value)
     if not DB then return end
     DB[key] = value
-    if key == "bindM" then Bind.apply() end
+    if key == "bindM" or key == "pvpGameMap" then Bind.apply() end
     if key == "brightness" then Map.applyBrightness() end
     if key == "unexplored" then Art.redo() end
     run("setting", key, value)
@@ -2525,6 +2533,7 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:RegisterEvent("UPDATE_BINDINGS")
 ev:RegisterEvent("GROUP_ROSTER_UPDATE")
 ev:RegisterEvent("USER_WAYPOINT_UPDATED")
@@ -2555,6 +2564,10 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     end
   elseif event == "PLAYER_REGEN_ENABLED" then
     if Bind.pending then Bind.apply() end
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    -- (into a battleground or out of one: whose map M opens)
+    if DB and Bind.owner and (Bind.pvp() and true or false) ~= (Bind.inPvp or false) then Bind.apply() end
+    Bind.inPvp = Bind.pvp() and true or false
   elseif event == "UPDATE_BINDINGS" then
     Bind.check()
   elseif event == "GROUP_ROSTER_UPDATE" then

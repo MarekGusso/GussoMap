@@ -2,6 +2,10 @@
 
 Each version's section is the changelog of its file on CurseForge.
 
+## 2.19.0
+
+- In a battleground or an arena, **M** opens Blizzard's map: it shows the battleground, you, your team and the flags. The game tells addons nothing of where you are in a battleground, so Gusso Map couldn't show you there – it showed the world, without you. Out of it, M opens Gusso Map again. A setting turns it off (Settings: *M opens Blizzard's map in battlegrounds*); `/gmap` still opens Gusso Map anywhere.
+
 ## 2.18.0
 
 - Inside a dungeon or raid, the map remembers where it last found you, for as long as you stay there (a /reload keeps it too). Open the map again and that place shows at once – a faded mark on its floor, with a faint ring as wide as the distance you've moved since – while it finds you again; your arrow takes over once you're found. The line at the top says how long ago that was and how far you've gone since. If you're on another floor or in a differently named place by then (through a portal, say), the old place isn't shown. `/gmap where` says it too.

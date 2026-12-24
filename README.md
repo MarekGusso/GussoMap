@@ -1,6 +1,6 @@
 # Gusso Map
 
-The world map of WoW: Forever, seamless, in a window of its own. Zoom from the whole world into a zone and on into the next without the map ever switching. **M** opens it; Blizzard's map with your quest log stays on **L**.
+The world map of WoW: Forever, seamless, in a window of its own. Zoom from the whole world into a zone and on into the next without the map ever switching. **M** opens it; Blizzard's map with your quest log stays on **L**. In a battleground or an arena, **M** opens Blizzard's map: it shows you, your team and the flags there, and the game tells addons nothing of where you are in one.
 
 It never touches Blizzard's map, so it can't cause "Interface action failed" there, and it opens at once: art loads only for what's in view.
 

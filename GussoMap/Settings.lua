@@ -19,6 +19,8 @@ local LIST = {
   { "title", "Map" },
   { "check", "bindM", "M opens Gusso Map",
     "Off: M opens Blizzard's map, and /gmap opens this one. L is always Blizzard's map with the quest log." },
+  { "check", "pvpGameMap", "M opens Blizzard's map in battlegrounds",
+    "In a battleground or an arena M opens Blizzard's map: it shows the battleground, you, your team and the flags. The game tells addons nothing of where you are there, so Gusso Map can't show you (/gmap still opens it)." },
   { "choice", "unexplored", "Unexplored areas", "Places you haven't been to yet: show them like the rest, dim them, or hide them.",
     { { "show", "Show" }, { "dim", "Dim" }, { "hide", "Hide" } } },
   { "number", "brightness", "Brightness", "A darker map, if it dazzles you at night.", 0.4, 1, 0.05,

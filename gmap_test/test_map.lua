@@ -291,6 +291,25 @@ M.fire("PLAYER_REGEN_ENABLED")
 check(M.overrides.M == nil, "after combat: M is Blizzard's map again")
 SlashCmdList.GUSSOMAP("m")
 check(M.overrides.M == "GUSSOMAP_TOGGLE", "and back")
+-- in a battleground (or an arena): M opens Blizzard's map - it shows you there, this one can't; out of it: this one
+M.instance, M.instanceKind = true, "pvp"
+M.fire("PLAYER_ENTERING_WORLD")
+check(M.overrides.M == nil, "in a battleground: M opens Blizzard's map")
+GussoMapAPI.Set("pvpGameMap", false)
+check(M.overrides.M == "GUSSOMAP_TOGGLE", "... unless you'd have this one there too")
+GussoMapAPI.Set("pvpGameMap", true)
+check(M.overrides.M == nil, "... and back")
+M.instanceKind = "arena"
+M.fire("PLAYER_ENTERING_WORLD")
+check(M.overrides.M == nil, "in an arena too")
+M.instance, M.instanceKind = false, nil
+M.fire("PLAYER_ENTERING_WORLD")
+check(M.overrides.M == "GUSSOMAP_TOGGLE", "out of it: M opens Gusso Map again")
+M.instance, M.instanceKind = true, "party"
+M.fire("PLAYER_ENTERING_WORLD")
+check(M.overrides.M == "GUSSOMAP_TOGGLE", "in a dungeon: Gusso Map, as ever")
+M.instance, M.instanceKind = false, nil
+M.fire("PLAYER_ENTERING_WORLD")
 -- you bind the world map to another key: that one opens Gusso Map
 M.bindings.TOGGLEWORLDMAP = { "N" }
 M.fire("UPDATE_BINDINGS")
